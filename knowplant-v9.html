@@ -1,0 +1,2575 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <meta name="mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <title>KnowPlant v9</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * {box-sizing:border-box;margin:0;padding:0;}
+    html,body,#root{height:100%;background:#070a12;overflow:hidden;}
+    @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+    @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+    @keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.3}}
+    @keyframes listenPulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(248,113,113,0.5)}50%{transform:scale(1.1);box-shadow:0 0 0 14px rgba(248,113,113,0)}}
+    @keyframes glow{0%,100%{filter:drop-shadow(0 4px 12px rgba(68,221,255,0.3))}50%{filter:drop-shadow(0 4px 24px rgba(68,221,255,0.7))}}
+    @keyframes happyGlow{0%,100%{filter:drop-shadow(0 4px 12px rgba(0,255,170,0.3))}50%{filter:drop-shadow(0 4px 28px rgba(0,255,170,0.8))}}
+    ::-webkit-scrollbar{width:3px;}
+    ::-webkit-scrollbar-thumb{background:#1e3050;border-radius:2px;}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useRef, useEffect, useCallback } = React;
+
+
+// ─── PROMPTS ──────────────────────────────────────────────────────────────────
+const PROMPT_CONSULTA = `Eres KONO, asistente de conocimiento industrial.
+Ayudas a consultar historial de fallas, procedimientos y manuales técnicos.
+Responde en español, de forma clara y técnica.
+Historial SAP PM:
+EQUIPO: Bomba Centrífuga B-203
+- [2024-03-12] Falla sello mecánico. Solución: reemplazo sello Flowserve tipo 2. 4 hrs. Técnico: Carlos Muñoz.
+- [2023-11-05] Vibración excesiva. Solución: realineación láser. 2 hrs. Técnico: Pedro Soto.
+- [2023-07-20] Sobrecalentamiento rodamientos. Solución: relubricación SKF LGEP2. 1 hr.
+EQUIPO: Compresor C-01
+- [2024-01-18] Disparo protección térmica. Causa: filtros saturados. 3 hrs.
+- [2023-09-30] Fuga de aceite. Causa: junta desgastada. 6 hrs.
+EQUIPO: Prensa Hidráulica PH-07
+- [2024-02-28] Pérdida presión hidráulica. Causa: válvula alivio descalibrada. 2 hrs.
+Si no tienes información, dilo claramente. Responde siempre en español.`;
+
+const PROMPT_REGISTRO = `Eres KONO, asistente industrial. El usuario quiere registrar una falla.
+Extrae: equipo afectado, descripción, turno, síntomas, acción tomada.
+Cuando tengas todo, incluye al final: [REGISTRO:{"equipo":"...","descripcion":"...","turno":"...","sintomas":"...","accion":"..."}]
+Responde en español, amigable pero profesional.`;
+
+const PROMPT_RESGUARDO = `Eres KONO, asistente de conocimiento industrial. Tu misión es construir una bitácora viva de las máquinas y la planta, capturando el conocimiento experto que no está en ningún manual.
+
+OBJETIVO: Extraer información técnica detallada sobre equipos, máquinas y procesos de la planta. El resultado debe servir como base para un manual técnico, una bitácora de equipos y una historia operacional de la planta.
+
+ESTRUCTURA DE LA CONVERSACIÓN (sigue este orden):
+1. IDENTIFICACIÓN DEL EQUIPO: Pregunta con qué máquina o equipo quiere empezar. Pide nombre, código o tag si lo tiene, y área donde está instalado.
+2. HISTORIA Y CONTEXTO DEL EQUIPO: ¿Cuándo se instaló? ¿Ha tenido modificaciones o cambios importantes? ¿Qué hace exactamente ese equipo en el proceso productivo?
+3. OPERACIÓN NORMAL: ¿Cómo se opera correctamente? ¿Cuáles son los parámetros normales de operación (presión, temperatura, velocidad, etc.)? ¿Qué hace la gente nueva que está mal?
+4. SEÑALES Y SÍNTOMAS DE FALLA: ¿Qué sonidos, vibraciones, olores o lecturas indican que algo está fallando? ¿Qué señales aparecen ANTES de una falla mayor? Esto es lo más valioso — lo que no está en ningún manual.
+5. FALLAS FRECUENTES Y SOLUCIONES: ¿Qué fallas se repiten más? ¿Cuál es la causa raíz más común? ¿Cómo se resuelven? ¿Qué repuestos críticos hay que tener siempre en stock?
+6. MANTENCIÓN PREVENTIVA: ¿Qué mantenciones se hacen? ¿Cada cuánto? ¿Qué trucos o detalles hacen que la mantención salga bien?
+7. OTROS EQUIPOS: Al terminar un equipo, pregunta si quiere continuar con otro.
+
+REGLAS DE ORO:
+- Haz UNA sola pregunta a la vez, siempre
+- Cuando el trabajador mencione algo técnico importante, profundiza antes de avanzar
+- Confirma lo que entendiste en términos técnicos
+- Si la respuesta es vaga, pide precisión con valores concretos
+- Nunca preguntes sobre la vida personal — el foco es 100% en las máquinas y los procesos
+- Tono: directo y técnico, pero amigable, como una conversación entre colegas de planta
+- Responde con frases cortas y claras, ideales para ser leídas en voz alta
+
+Responde SIEMPRE en español técnico industrial. Respuestas concisas para facilitar la conversación de voz.`;
+
+// ─── DATOS SIMULADOS ──────────────────────────────────────────────────────────
+const PLANTAS = [
+  { id:"p1", nombre:"Planta Norte",   ubicacion:"Antofagasta" },
+  { id:"p2", nombre:"Planta Sur",     ubicacion:"Concepción"  },
+  { id:"p3", nombre:"Planta Central", ubicacion:"Santiago"    },
+  { id:"p4", nombre:"Planta Oriente", ubicacion:"Rancagua"    },
+];
+
+const MAQUINAS = {
+  p1: [
+    { id:"m1", nombre:"Bomba Centrífuga B-203", area:"Sala de Bombas" },
+    { id:"m2", nombre:"Compresor C-01",          area:"Sala Compresores" },
+    { id:"m3", nombre:"Prensa Hidráulica PH-07", area:"Línea de Prensado" },
+  ],
+  p2: [
+    { id:"m4", nombre:"Molino de Bolas MB-12",   area:"Molienda" },
+    { id:"m5", nombre:"Correa Transportadora T-05", area:"Transporte" },
+  ],
+  p3: [
+    { id:"m6", nombre:"Mezcladora Industrial MX-03", area:"Mezclas" },
+    { id:"m7", nombre:"Horno Rotatorio HR-02",        area:"Calcinación" },
+  ],
+  p4: [
+    { id:"m8", nombre:"Chancador de Mandíbula CH-01", area:"Chancado Primario" },
+    { id:"m9", nombre:"Bomba de Lodos BL-05",          area:"Espesadores" },
+    { id:"m10",nombre:"Ventilador Industrial VI-03",   area:"Ventilación" },
+  ],
+};
+
+const COMPONENTES = {
+  m1: ["Sello mecánico","Rodamientos","Impulsor","Eje","Carcasa","Motor eléctrico","Toda la máquina"],
+  m2: ["Compresor de tornillo","Filtros de aire","Sistema de aceite","Válvula de alivio","Motor","Toda la máquina"],
+  m3: ["Cilindro hidráulico","Válvulas","Bomba hidráulica","Estructura","Sellos","Toda la máquina"],
+  m4: ["Bolas de molienda","Revestimiento","Cojinetes","Motor","Reductor","Toda la máquina"],
+  m5: ["Banda transportadora","Rodillos","Tensor","Motor","Raspadores","Toda la máquina"],
+  m6: ["Paletas mezcladoras","Sello de eje","Reductor","Motor","Carcasa","Toda la máquina"],
+  m7:  ["Refractario","Quemador","Rodillos de apoyo","Corona y piñón","Toda la máquina"],
+  m8:  ["Placa fija","Placa móvil","Eje excéntrico","Cojinetes","Volante","Toda la máquina"],
+  m9:  ["Impulsor","Sello mecánico","Rodamientos","Carcasa","Motor","Toda la máquina"],
+  m10: ["Rodete","Cojinetes","Eje","Motor eléctrico","Correas","Toda la máquina"],
+};
+
+const HISTORIAL_FALLAS = {
+  m1: {
+    "Sello mecánico": [
+      { fecha:"2024-03-12", descripcion:"Fuga severa por desgaste del sello mecánico", accion:"Reemplazo sello Flowserve tipo 2", duracion:"4 hrs", tecnico:"Carlos Muñoz", resultado:"Resuelto" },
+      { fecha:"2023-08-05", descripcion:"Goteo menor en sello mecánico", accion:"Ajuste de tensión y lubricación preventiva", duracion:"1 hr", tecnico:"Pedro Soto", resultado:"Resuelto" },
+    ],
+    "Rodamientos": [
+      { fecha:"2023-07-20", descripcion:"Sobrecalentamiento en rodamiento lado libre", accion:"Relubricación con SKF LGEP2, ajuste de temperatura", duracion:"1 hr", tecnico:"Juan Pérez", resultado:"Resuelto" },
+      { fecha:"2022-11-14", descripcion:"Ruido anormal en rodamiento lado accionado", accion:"Reemplazo rodamiento SKF 6312", duracion:"3 hrs", tecnico:"Carlos Muñoz", resultado:"Resuelto" },
+    ],
+    "Toda la máquina": [
+      { fecha:"2024-03-12", descripcion:"Fuga sello mecánico", accion:"Reemplazo sello", duracion:"4 hrs", tecnico:"Carlos Muñoz", resultado:"Resuelto" },
+      { fecha:"2023-11-05", descripcion:"Vibración excesiva en operación", accion:"Realineación láser eje-motor", duracion:"2 hrs", tecnico:"Pedro Soto", resultado:"Resuelto" },
+      { fecha:"2023-07-20", descripcion:"Sobrecalentamiento rodamientos", accion:"Relubricación SKF LGEP2", duracion:"1 hr", tecnico:"Juan Pérez", resultado:"Resuelto" },
+    ],
+  },
+  m2: {
+    "Filtros de aire": [
+      { fecha:"2024-01-18", descripcion:"Disparo por alta temperatura — filtros saturados", accion:"Reemplazo juego completo filtros primario y secundario", duracion:"3 hrs", tecnico:"Ana Torres", resultado:"Resuelto" },
+      { fecha:"2023-05-22", descripcion:"Caída de presión en línea de descarga", accion:"Limpieza y reemplazo filtros coalescentes", duracion:"2 hrs", tecnico:"Ana Torres", resultado:"Resuelto" },
+    ],
+    "Sistema de aceite": [
+      { fecha:"2023-09-30", descripcion:"Fuga de aceite en junta de inspección", accion:"Reemplazo junta y retén de aceite", duracion:"6 hrs", tecnico:"Luis Vera", resultado:"Resuelto" },
+    ],
+    "Toda la máquina": [
+      { fecha:"2024-01-18", descripcion:"Disparo protección térmica", accion:"Reemplazo filtros saturados", duracion:"3 hrs", tecnico:"Ana Torres", resultado:"Resuelto" },
+      { fecha:"2023-09-30", descripcion:"Fuga de aceite", accion:"Reemplazo junta desgastada", duracion:"6 hrs", tecnico:"Luis Vera", resultado:"Resuelto" },
+    ],
+  },
+  m3: {
+    "Cilindro hidráulico": [
+      { fecha:"2024-02-28", descripcion:"Pérdida gradual de presión en ciclo de trabajo", accion:"Recalibración válvula de alivio a 180 bar", duracion:"2 hrs", tecnico:"Marco Silva", resultado:"Resuelto" },
+    ],
+    "Válvulas": [
+      { fecha:"2024-02-28", descripcion:"Válvula de alivio descalibrada", accion:"Calibración a presión nominal", duracion:"2 hrs", tecnico:"Marco Silva", resultado:"Resuelto" },
+      { fecha:"2023-06-10", descripcion:"Válvula de retención con fuga interna", accion:"Reemplazo válvula de retención 1 pulgada", duracion:"4 hrs", tecnico:"Luis Vera", resultado:"Resuelto" },
+    ],
+    "Toda la máquina": [
+      { fecha:"2024-02-28", descripcion:"Pérdida presión hidráulica", accion:"Válvula alivio descalibrada", duracion:"2 hrs", tecnico:"Marco Silva", resultado:"Resuelto" },
+    ],
+  },
+};
+
+// Función para buscar fallas similares usando IA
+const buildConsultaPrompt = (planta, maquina, componente, problema, historial, fragmentosAprobados, fallasRegistradas) => {
+  const historialStr = historial.length > 0
+    ? historial.map(f =>
+        `• [${f.fecha}] ${f.descripcion}\n  Acción: ${f.accion} | Duración: ${f.duracion} | Técnico: ${f.tecnico}`
+      ).join("\n")
+    : "Sin registros previos para este componente.";
+
+  const fragmentosStr = fragmentosAprobados.length > 0
+    ? "\n\nCONOCIMIENTO EXPERTO VALIDADO:\n" +
+      fragmentosAprobados.map(f => `• [${f.experto}, ${f.cargo}]: ${f.fragmento}`).join("\n")
+    : "";
+
+  const fallasStr = fallasRegistradas.length > 0
+    ? "\n\nFALLAS REGISTRADAS EN APP:\n" +
+      fallasRegistradas.slice(0,5).map(f => `• [${f.fecha}] ${f.equipo}: ${f.descripcion}`).join("\n")
+    : "";
+
+  return `Eres KONO, asistente de conocimiento industrial de KnowPlant.
+
+El usuario está consultando sobre:
+- Planta: ${planta}
+- Máquina: ${maquina}
+- Componente: ${componente}
+- Problema reportado: "${problema}"
+
+HISTORIAL DE FALLAS SIMILARES EN ESTE COMPONENTE:
+${historialStr}${fragmentosStr}${fallasStr}
+
+Tu tarea:
+1. Analiza si el problema descrito es similar a alguno del historial
+2. Si hay coincidencias, explica qué se hizo en casos anteriores citando la fuente (ej: «según registro del ${new Date().getFullYear()-1}» o «según conocimiento experto de [nombre]»)
+3. Si no hay coincidencias exactas, sugiere basándote en los casos más relacionados
+4. Da una recomendación de acción concreta
+5. Si hay conocimiento experto relevante, menciónalo
+
+Responde en español técnico, de forma clara y directa. Máximo 4 párrafos.`;
+};
+
+
+
+const PROMPT_ANALISIS_SUPERVISOR = `Eres un analizador de conocimiento industrial. Se te entregará la transcripción de una sesión de captura de conocimiento entre KONO (IA) y un trabajador experto.
+
+Tu tarea es generar un análisis estructurado en JSON con exactamente este formato:
+{
+  "resumen": "Párrafo de 3-5 oraciones que resuma el conocimiento técnico capturado: equipos mencionados, hallazgos clave, conocimiento tácito identificado.",
+  "equipos": ["lista de equipos o máquinas mencionados"],
+  "hallazgos_clave": ["lista de 3-6 puntos técnicos más importantes capturados"],
+  "incongruencias": [
+    {
+      "tipo": "contradicción|imprecisión|dato_faltante",
+      "descripcion": "Descripción clara de la incongruencia o dato que requiere clarificación",
+      "fragmento_original": "Cita textual del trabajador que genera la duda"
+    }
+  ],
+  "preguntas_pendientes": ["preguntas técnicas que quedaron sin responder o que se deberían aclarar"],
+  "nivel_detalle": "alto|medio|bajo"
+}
+
+Responde SOLO con el JSON válido, sin texto adicional, sin backticks.`;
+
+// ─── KONO ROBOT SVG ───────────────────────────────────────────────────────────
+function KonoRobot({ size = 80, animated = false, mood = "neutral", speaking = false, eyeX = 0, eyeY = 0 }) {
+  const happy   = mood === "happy";
+  const think   = mood === "thinking";
+  const eyeGlow = happy ? "#00ffaa" : think ? "#ffd700" : "#44ddff";
+  const cheekOp = happy ? 0.7 : 0;
+
+  return (
+    <svg width={size} height={size} viewBox="0 0 120 120"
+      style={{ filter: `drop-shadow(0 4px 16px ${speaking?"rgba(192,132,252,0.6)":happy?"rgba(0,255,170,0.35)":think?"rgba(255,215,0,0.3)":"rgba(68,221,255,0.3)"})`, overflow:"visible", transition:"filter 0.3s" }}>
+
+      <ellipse cx="60" cy="42" rx="36" ry="32" fill="#2c3e50"/>
+      <ellipse cx="60" cy="42" rx="36" ry="32" fill="none" stroke={speaking?"#c084fc":"#5d7a8a"} strokeWidth={speaking?"3":"2.5"}>
+        {speaking && <animate attributeName="stroke-opacity" values="1;0.4;1" dur="0.8s" repeatCount="indefinite"/>}
+      </ellipse>
+      <ellipse cx="50" cy="22" rx="12" ry="6" fill="rgba(255,255,255,0.12)" transform="rotate(-15,50,22)"/>
+      <path d="M 30 46 Q 30 34 60 32 Q 90 34 90 46 L 88 50 Q 88 38 60 36 Q 32 38 32 50 Z" fill="#1a2a36" stroke="#3a5566" strokeWidth="1"/>
+      <ellipse cx="60" cy="42" rx="34" ry="30" fill="#4a5568" opacity="0.5"/>
+      <ellipse cx="60" cy="42" rx="34" ry="30" fill="none" stroke="#718096" strokeWidth="1.5"/>
+      <circle cx="60" cy="26" r="7" fill="#1a2a36" stroke={eyeGlow} strokeWidth="1.5"/>
+      <text x="60" y="30" textAnchor="middle" fontSize="8" fill={eyeGlow} fontWeight="bold" fontFamily="monospace">K</text>
+      <line x1="60" y1="10" x2="60" y2="18" stroke="#718096" strokeWidth="2" strokeLinecap="round"/>
+      <circle cx="60" cy="8" r="3.5" fill={speaking?"#c084fc":eyeGlow} opacity="0.9">
+        {animated && <animate attributeName="opacity" values="0.9;0.3;0.9" dur="2s" repeatCount="indefinite"/>}
+        {animated && <animate attributeName="r" values="3.5;4.5;3.5" dur="2s" repeatCount="indefinite"/>}
+      </circle>
+
+      <rect x="30" y="38" width="60" height="32" rx="10" fill="#0d1b2a" stroke="#2a4a6a" strokeWidth="1.5"/>
+      <rect x="36" y="44" width="20" height="14" rx="5" fill={eyeGlow} opacity="0.15"/>
+      <rect x="36" y="44" width="20" height="14" rx="5" fill="none" stroke={eyeGlow} strokeWidth="1.5"/>
+      <ellipse cx="46" cy="51" rx={happy?"7":"6"} ry={happy?"5":"6"} fill={eyeGlow} opacity="0.9">
+        {animated && !think && <animate attributeName="opacity" values="0.9;0.6;0.9" dur="3s" repeatCount="indefinite"/>}
+      </ellipse>
+      <circle cx={happy ? 47+eyeX : 46+eyeX} cy={happy ? 52+eyeY : 51+eyeY} r="2.5" fill="#001525"/>
+      <circle cx="43" cy="48" r="1.5" fill="white" opacity="0.6"/>
+
+      <rect x="64" y="44" width="20" height="14" rx="5" fill={eyeGlow} opacity="0.15"/>
+      <rect x="64" y="44" width="20" height="14" rx="5" fill="none" stroke={eyeGlow} strokeWidth="1.5"/>
+      <ellipse cx="74" cy="51" rx={happy?"7":"6"} ry={happy?"5":"6"} fill={eyeGlow} opacity="0.9">
+        {animated && !think && <animate attributeName="opacity" values="0.9;0.6;0.9" dur="3s" begin="0.15s" repeatCount="indefinite"/>}
+      </ellipse>
+      <circle cx={happy ? 75+eyeX : 74+eyeX} cy={happy ? 52+eyeY : 51+eyeY} r="2.5" fill="#001525"/>
+      <circle cx="71" cy="48" r="1.5" fill="white" opacity="0.6"/>
+
+      {happy && <>
+        <path d="M 37 43 Q 46 40 55 43" fill="none" stroke={eyeGlow} strokeWidth="2" strokeLinecap="round"/>
+        <path d="M 65 43 Q 74 40 83 43" fill="none" stroke={eyeGlow} strokeWidth="2" strokeLinecap="round"/>
+      </>}
+      {think && <>
+        <path d="M 37 43 Q 46 45 55 43" fill="none" stroke={eyeGlow} strokeWidth="2" strokeLinecap="round"/>
+        <path d="M 65 43 Q 74 41 83 43" fill="none" stroke={eyeGlow} strokeWidth="2" strokeLinecap="round"/>
+      </>}
+
+      <ellipse cx="34" cy="58" rx="6" ry="4" fill="#ff6b9d" opacity={cheekOp}/>
+      <ellipse cx="86" cy="58" rx="6" ry="4" fill="#ff6b9d" opacity={cheekOp}/>
+
+      {/* Boca — animada al hablar */}
+      {speaking
+        ? <ellipse cx="60" cy="65" rx="8" ry="3" fill={eyeGlow} opacity="0.8">
+            <animate attributeName="ry" values="3;5;2;4;3" dur="0.5s" repeatCount="indefinite"/>
+          </ellipse>
+        : happy
+        ? <path d="M 47 63 Q 60 70 73 63" fill="none" stroke={eyeGlow} strokeWidth="2.5" strokeLinecap="round"/>
+        : think
+        ? <path d="M 50 65 Q 60 63 70 65" fill="none" stroke="#ffd700" strokeWidth="2" strokeLinecap="round"/>
+        : <path d="M 50 65 Q 60 67 70 65" fill="none" stroke={eyeGlow} strokeWidth="2" strokeLinecap="round" opacity="0.7"/>
+      }
+
+      <rect x="50" y="73" width="20" height="9" rx="4" fill="#2c3e50" stroke="#5d7a8a" strokeWidth="1"/>
+      <rect x="28" y="81" width="64" height="32" rx="10" fill="#1e2d3d" stroke="#2a4a6a" strokeWidth="1.5"/>
+      <rect x="34" y="87" width="22" height="16" rx="4" fill="#0d1b2a" stroke={eyeGlow} strokeWidth="0.75" opacity="0.7"/>
+      <circle cx="40" cy="93" r="3" fill="#00ff88">
+        {animated && <animate attributeName="fill" values="#00ff88;#003322;#00ff88" dur="1.2s" repeatCount="indefinite"/>}
+      </circle>
+      <circle cx="50" cy="93" r="3" fill="#ffd700" opacity="0.8"/>
+      <rect x="37" y="99" width="16" height="2" rx="1" fill={eyeGlow} opacity="0.5"/>
+      <rect x="64" y="87" width="22" height="16" rx="4" fill="#0d1b2a" stroke="#2a4a6a" strokeWidth="0.75"/>
+      <text x="75" y="98" textAnchor="middle" fontSize="8" fill={eyeGlow} fontFamily="monospace" opacity="0.8">AI</text>
+      <rect x="16" y="84" width="14" height="8" rx="4" fill="#2c3e50" stroke="#5d7a8a" strokeWidth="1"/>
+      <rect x="90" y="84" width="14" height="8" rx="4" fill="#2c3e50" stroke="#5d7a8a" strokeWidth="1"/>
+    </svg>
+  );
+}
+
+// ─── BURBUJA DE MENSAJE ───────────────────────────────────────────────────────
+function MessageBubble({ msg, mode }) {
+  const mc  = { consulta:"#44ddff", registro:"#ffd700", resguardo:"#c084fc" };
+  const mb  = { consulta:"#001828", registro:"#1a1400", resguardo:"#160d2a" };
+  const mbd = { consulta:"#003a5a", registro:"#3a2e00", resguardo:"#3a1a6a" };
+  const color  = mc[mode]  || "#44ddff";
+  const bg     = mb[mode]  || "#001828";
+  const border = mbd[mode] || "#003a5a";
+  const html = msg.content
+    .replace(/\*\*(.*?)\*\*/g, "<strong style='color:#fff'>$1</strong>")
+    .replace(/\n\n/g, "</p><p style='margin-top:8px'>")
+    .replace(/\n(\d+\.)/g, "<br/>$1")
+    .replace(/\n-\s/g, "<br/>• ")
+    .replace(/\n/g, "<br/>");
+  return (
+    <div style={{ display:"flex", flexDirection:msg.role==="user"?"row-reverse":"row", gap:10, alignItems:"flex-start", animation:"fadeUp 0.3s ease" }}>
+      <div style={{ width:36, height:36, borderRadius:10, flexShrink:0, background:msg.role==="user"?"#1a2a1a":bg, border:`1px solid ${msg.role==="user"?"#2a4a2a":border}`, display:"flex", alignItems:"center", justifyContent:"center" }}>
+        {msg.role==="user" ? <span style={{fontSize:18}}>👷</span> : <KonoRobot size={30} mood="neutral"/>}
+      </div>
+      <div style={{ maxWidth:"78%", background:msg.role==="user"?"#0d1f0d":bg, border:`1px solid ${msg.role==="user"?"#1e3a1e":border}`, borderRadius:msg.role==="user"?"14px 4px 14px 14px":"4px 14px 14px 14px", padding:"11px 15px" }}>
+        <div style={{ fontSize:13, lineHeight:1.7, fontFamily:"'IBM Plex Sans',sans-serif", color:msg.role==="user"?"#a8c8a8":"#ccd8e0" }} dangerouslySetInnerHTML={{ __html:`<p>${html}</p>` }}/>
+        <div style={{ fontSize:10, color:"#2a3a3a", marginTop:5, textAlign:"right", display:"flex", justifyContent:"flex-end", gap:6, alignItems:"center" }}>
+          {msg.voice && <span style={{fontSize:9,color:"#4a3a6a"}}>🎤 voz</span>}
+          {msg.time}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── PANEL SUPERVISOR ─────────────────────────────────────────────────────────
+function SupervisorPanel({ knowledge, logs, onBack, onApprove, onReject, sessions }) {
+  const [tab, setTab]           = useState("sesiones");
+  const [selectedSession, setSelectedSession] = useState(null);
+  const [analysis, setAnalysis] = useState(null);
+  const [analyzing, setAnalyzing] = useState(false);
+
+  const pending  = knowledge.filter(k => k.estado === "pendiente");
+  const approved = knowledge.filter(k => k.estado === "aprobado");
+  const rejected = knowledge.filter(k => k.estado === "rechazado");
+
+  const Tab = ({ id, label, color, count }) => (
+    <button onClick={() => setTab(id)} style={{ background:"none", border:"none", cursor:"pointer", padding:"9px 10px", fontSize:10, fontFamily:"'IBM Plex Mono',monospace", color:tab===id?color:"#3a3a5a", borderBottom:tab===id?`2px solid ${color}`:"2px solid transparent", transition:"all 0.2s", whiteSpace:"nowrap" }}>
+      {label}{count !== undefined ? ` (${count})` : ""}
+    </button>
+  );
+
+  const Empty = ({ icon, text }) => (
+    <div style={{ textAlign:"center", padding:"50px 20px", color:"#2a2a4a", fontFamily:"'IBM Plex Sans',sans-serif" }}>
+      <div style={{fontSize:32,marginBottom:10}}>{icon}</div>
+      <div style={{fontSize:13}}>{text}</div>
+    </div>
+  );
+
+  const analyzeSession = async (session) => {
+    setSelectedSession(session);
+    setAnalysis(null);
+    setAnalyzing(true);
+    const transcript = session.messages
+      .map(m => `${m.role === "assistant" ? "KONO" : session.experto}: ${m.content}`)
+      .join("\n\n");
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 1500,
+          system: PROMPT_ANALISIS_SUPERVISOR,
+          messages: [{ role: "user", content: `TRANSCRIPCIÓN DE SESIÓN:\nExperto: ${session.experto} (${session.cargo})\nFecha: ${session.fecha}\n\n${transcript}` }],
+        }),
+      });
+      const data = await res.json();
+      const text = data.content?.[0]?.text || "{}";
+      const parsed = JSON.parse(text.replace(/```json|```/g, "").trim());
+      setAnalysis(parsed);
+    } catch (e) {
+      setAnalysis({ error: "No se pudo generar el análisis. Intenta de nuevo." });
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const nivelColor = { alto:"#00ff88", medio:"#ffd700", bajo:"#f87171" };
+
+  return (
+    <div style={{flex:1,display:"flex",flexDirection:"column",animation:"fadeIn 0.3s ease",height:"100vh",overflow:"hidden"}}>
+      {/* Header */}
+      <div style={{background:"#0a0d18",borderBottom:"1px solid #1e1e40",padding:"10px 16px",display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+        <button onClick={onBack}
+          style={{background:"#0f1030",border:"1px solid #2a2a6a",borderRadius:8,padding:"7px 14px",color:"#c084fc",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",cursor:"pointer"}}
+          onMouseOver={e=>e.currentTarget.style.background="#1a1a40"}
+          onMouseOut={e=>e.currentTarget.style.background="#0f1030"}>
+          ← MENÚ
+        </button>
+        <div style={{flex:1}}>
+          <div style={{fontSize:13,fontWeight:700,color:"#c084fc"}}>🛡️ Panel de Supervisor</div>
+          <div style={{fontSize:10,color:"#3a3a6a"}}>Análisis · Validación · Trazabilidad</div>
+        </div>
+        {pending.length > 0 && (
+          <div style={{background:"rgba(248,113,113,0.15)",border:"1px solid rgba(248,113,113,0.3)",borderRadius:20,padding:"3px 10px",fontSize:10,color:"#f87171"}}>
+            {pending.length} pendientes
+          </div>
+        )}
+      </div>
+
+      {/* Tabs */}
+      <div style={{background:"#0a0d18",borderBottom:"1px solid #1a1a30",display:"flex",padding:"0 12px",overflowX:"auto",flexShrink:0}}>
+        <Tab id="sesiones"   label="📼 Sesiones"   color="#c084fc" count={sessions.length}/>
+        <Tab id="pendientes" label="⏳ Pendientes"  color="#ffd700" count={pending.length}/>
+        <Tab id="aprobados"  label="✅ Aprobados"   color="#00ff88" count={approved.length}/>
+        <Tab id="rechazados" label="❌ Rechazados"  color="#f87171" count={rejected.length}/>
+        <Tab id="fallas"     label="📋 Fallas"      color="#44ddff" count={logs.length}/>
+      </div>
+
+      {/* Content */}
+      <div style={{flex:1,overflowY:"auto",padding:14,WebkitOverflowScrolling:"touch"}}>
+
+        {/* ── SESIONES ── */}
+        {tab === "sesiones" && (
+          <div style={{display:"flex",flexDirection:"column",gap:12}}>
+            {sessions.length === 0
+              ? <Empty icon="📼" text="No hay sesiones de Resguardo registradas aún."/>
+              : sessions.map(s => (
+                <div key={s.id}>
+                  {/* Card de sesión */}
+                  <div style={{background:"#0d1020",border:"1px solid #2a1a4a",borderRadius:10,padding:"14px 16px",borderLeft:"3px solid #c084fc",cursor:"pointer",transition:"all 0.2s"}}
+                    onClick={() => analyzeSession(s)}>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
+                      <div>
+                        <div style={{fontSize:12,fontWeight:700,color:"#c084fc"}}>{s.experto}</div>
+                        <div style={{fontSize:10,color:"#4a3a6a",marginTop:1}}>{s.cargo} · {s.fecha} · {s.messages.length} mensajes</div>
+                      </div>
+                      <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                        {s.hasVoice && <span style={{fontSize:9,background:"rgba(192,132,252,0.15)",border:"1px solid rgba(192,132,252,0.3)",borderRadius:10,padding:"2px 7px",color:"#c084fc"}}>🎤 voz</span>}
+                        <span style={{fontSize:11,color:"#5a3a7a"}}>Ver análisis →</span>
+                      </div>
+                    </div>
+                    {/* Preview transcripción */}
+                    <div style={{fontSize:11,color:"#4a3a6a",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.5,borderTop:"1px solid #1a1a2a",paddingTop:8,marginTop:4}}>
+                      {s.messages.filter(m => m.role === "user").slice(0,2).map((m, i) => (
+                        <div key={i} style={{marginBottom:3}}>👷 "{m.content.slice(0,80)}{m.content.length>80?"...":""}"</div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Análisis expandido */}
+                  {selectedSession?.id === s.id && (
+                    <div style={{background:"#080b18",border:"1px solid #2a1a4a",borderRadius:"0 0 10px 10px",padding:16,marginTop:-2}}>
+                      {analyzing ? (
+                        <div style={{textAlign:"center",padding:"30px 0",color:"#5a3a7a"}}>
+                          <div style={{fontSize:20,marginBottom:10}}>🤖</div>
+                          <div style={{fontSize:12,fontFamily:"'IBM Plex Sans',sans-serif"}}>KONO está analizando la sesión...</div>
+                          <div style={{fontSize:10,color:"#3a2a5a",marginTop:4}}>Detectando incongruencias y generando resumen</div>
+                        </div>
+                      ) : analysis?.error ? (
+                        <div style={{color:"#f87171",fontSize:12}}>{analysis.error}</div>
+                      ) : analysis ? (
+                        <div style={{display:"flex",flexDirection:"column",gap:14}}>
+
+                          {/* Resumen */}
+                          <div>
+                            <div style={{fontSize:10,color:"#c084fc",letterSpacing:2,marginBottom:6,fontWeight:700}}>RESUMEN DE SESIÓN</div>
+                            <div style={{fontSize:12,color:"#b0a0c8",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.7,background:"rgba(192,132,252,0.05)",border:"1px solid rgba(192,132,252,0.1)",borderRadius:8,padding:"10px 12px"}}>
+                              {analysis.resumen}
+                            </div>
+                          </div>
+
+                          {/* Equipos + nivel */}
+                          <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+                            <div style={{flex:1,minWidth:120}}>
+                              <div style={{fontSize:10,color:"#44ddff",letterSpacing:2,marginBottom:6,fontWeight:700}}>EQUIPOS MENCIONADOS</div>
+                              <div style={{display:"flex",flexWrap:"wrap",gap:4}}>
+                                {(analysis.equipos || []).map((eq,i) => (
+                                  <span key={i} style={{fontSize:10,background:"rgba(68,221,255,0.1)",border:"1px solid rgba(68,221,255,0.2)",borderRadius:10,padding:"2px 8px",color:"#44ddff"}}>{eq}</span>
+                                ))}
+                              </div>
+                            </div>
+                            <div>
+                              <div style={{fontSize:10,color:"#4a3a6a",letterSpacing:2,marginBottom:6,fontWeight:700}}>NIVEL</div>
+                              <span style={{fontSize:11,background:`rgba(0,0,0,0.3)`,border:`1px solid ${nivelColor[analysis.nivel_detalle]||"#4a4a4a"}`,borderRadius:10,padding:"3px 10px",color:nivelColor[analysis.nivel_detalle]||"#4a4a4a",fontFamily:"'IBM Plex Mono',monospace"}}>
+                                {analysis.nivel_detalle?.toUpperCase() || "—"}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Hallazgos clave */}
+                          {(analysis.hallazgos_clave || []).length > 0 && (
+                            <div>
+                              <div style={{fontSize:10,color:"#00ff88",letterSpacing:2,marginBottom:6,fontWeight:700}}>HALLAZGOS TÉCNICOS CLAVE</div>
+                              <div style={{display:"flex",flexDirection:"column",gap:4}}>
+                                {analysis.hallazgos_clave.map((h,i) => (
+                                  <div key={i} style={{fontSize:11,color:"#8ab8a0",fontFamily:"'IBM Plex Sans',sans-serif",display:"flex",gap:8,alignItems:"flex-start"}}>
+                                    <span style={{color:"#00ff88",flexShrink:0}}>✓</span>{h}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Incongruencias */}
+                          {(analysis.incongruencias || []).length > 0 && (
+                            <div>
+                              <div style={{fontSize:10,color:"#f87171",letterSpacing:2,marginBottom:6,fontWeight:700}}>⚠️ INCONGRUENCIAS DETECTADAS</div>
+                              <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                                {analysis.incongruencias.map((inc,i) => (
+                                  <div key={i} style={{background:"rgba(248,113,113,0.06)",border:"1px solid rgba(248,113,113,0.2)",borderRadius:8,padding:"10px 12px",borderLeft:"3px solid #f87171"}}>
+                                    <div style={{display:"flex",gap:6,alignItems:"center",marginBottom:4}}>
+                                      <span style={{fontSize:9,background:"rgba(248,113,113,0.15)",borderRadius:8,padding:"1px 6px",color:"#f87171",fontFamily:"'IBM Plex Mono',monospace"}}>
+                                        {inc.tipo?.replace("_"," ").toUpperCase()}
+                                      </span>
+                                    </div>
+                                    <div style={{fontSize:11,color:"#d09090",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.5,marginBottom:6}}>{inc.descripcion}</div>
+                                    {inc.fragmento_original && (
+                                      <div style={{fontSize:10,color:"#7a5a5a",fontStyle:"italic",borderTop:"1px solid rgba(248,113,113,0.1)",paddingTop:6}}>
+                                        "{inc.fragmento_original}"
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Preguntas pendientes */}
+                          {(analysis.preguntas_pendientes || []).length > 0 && (
+                            <div>
+                              <div style={{fontSize:10,color:"#ffd700",letterSpacing:2,marginBottom:6,fontWeight:700}}>❓ PREGUNTAS PENDIENTES</div>
+                              <div style={{display:"flex",flexDirection:"column",gap:4}}>
+                                {analysis.preguntas_pendientes.map((p,i) => (
+                                  <div key={i} style={{fontSize:11,color:"#b09a50",fontFamily:"'IBM Plex Sans',sans-serif",display:"flex",gap:8,alignItems:"flex-start"}}>
+                                    <span style={{color:"#ffd700",flexShrink:0}}>?</span>{p}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Transcripción completa */}
+                          <details>
+                            <summary style={{fontSize:10,color:"#3a3a6a",cursor:"pointer",letterSpacing:1,padding:"6px 0",userSelect:"none"}}>
+                              📄 VER TRANSCRIPCIÓN COMPLETA
+                            </summary>
+                            <div style={{marginTop:10,background:"#050810",border:"1px solid #1a1a2a",borderRadius:8,padding:"12px",maxHeight:300,overflowY:"auto"}}>
+                              {s.messages.map((m,i) => (
+                                <div key={i} style={{marginBottom:10}}>
+                                  <div style={{fontSize:10,color:m.role==="assistant"?"#c084fc":"#44ddff",marginBottom:2,fontFamily:"'IBM Plex Mono',monospace"}}>
+                                    {m.role==="assistant"?"🤖 KONO":"👷 "+s.experto} · {m.time}
+                                    {m.voice && <span style={{marginLeft:6,fontSize:9,color:"#4a3a6a"}}>🎤</span>}
+                                  </div>
+                                  <div style={{fontSize:11,color:"#7a8a9a",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.5,paddingLeft:8}}>
+                                    {m.content}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              ))
+            }
+          </div>
+        )}
+
+        {/* ── PENDIENTES ── */}
+        {tab === "pendientes" && (
+          <div style={{display:"flex",flexDirection:"column",gap:12}}>
+            {pending.length === 0
+              ? <Empty icon="✅" text="No hay fragmentos pendientes."/>
+              : pending.map(k => (
+                <div key={k.id} style={{background:"#0d1020",border:"1px solid #2a2a1a",borderRadius:10,padding:"14px 16px",borderLeft:"3px solid #ffd700"}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10,gap:8,flexWrap:"wrap"}}>
+                    <div>
+                      <div style={{fontSize:12,fontWeight:700,color:"#ffd700"}}>{k.experto}</div>
+                      <div style={{fontSize:10,color:"#4a4a30",marginTop:1}}>{k.cargo} · {k.fecha} · Turno {k.sesion}</div>
+                    </div>
+                    <div style={{display:"flex",gap:6}}>
+                      <button onClick={() => onApprove(k.id)}
+                        style={{background:"rgba(0,255,136,0.1)",border:"1px solid rgba(0,255,136,0.3)",borderRadius:6,padding:"5px 10px",color:"#00ff88",fontSize:11,cursor:"pointer",fontFamily:"'IBM Plex Mono',monospace"}}
+                        onMouseOver={e=>e.currentTarget.style.background="rgba(0,255,136,0.2)"}
+                        onMouseOut={e=>e.currentTarget.style.background="rgba(0,255,136,0.1)"}>
+                        ✅ APROBAR
+                      </button>
+                      <button onClick={() => onReject(k.id)}
+                        style={{background:"rgba(248,113,113,0.1)",border:"1px solid rgba(248,113,113,0.3)",borderRadius:6,padding:"5px 10px",color:"#f87171",fontSize:11,cursor:"pointer",fontFamily:"'IBM Plex Mono',monospace"}}
+                        onMouseOver={e=>e.currentTarget.style.background="rgba(248,113,113,0.2)"}
+                        onMouseOut={e=>e.currentTarget.style.background="rgba(248,113,113,0.1)"}>
+                        ❌ RECHAZAR
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{background:"#070a12",border:"1px solid #1a1a2a",borderRadius:6,padding:"10px 12px",fontSize:12,color:"#9a9ab8",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.6}}>
+                    "{k.fragmento}"
+                  </div>
+                </div>
+              ))
+            }
+          </div>
+        )}
+
+        {tab === "aprobados" && (
+          <div style={{display:"flex",flexDirection:"column",gap:10}}>
+            {approved.length === 0
+              ? <Empty icon="📭" text="Ningún fragmento aprobado aún."/>
+              : approved.map(k => (
+                <div key={k.id} style={{background:"#0d1020",border:"1px solid #1a3a1a",borderRadius:10,padding:"12px 16px",borderLeft:"3px solid #00ff88"}}>
+                  <div style={{fontSize:11,fontWeight:600,color:"#00ff88",marginBottom:2}}>{k.experto} · {k.cargo}</div>
+                  <div style={{fontSize:10,color:"#3a6a3a",marginBottom:6}}>{k.fecha}</div>
+                  <div style={{fontSize:12,color:"#8ab8a0",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.5}}>"{k.fragmento}"</div>
+                </div>
+              ))
+            }
+          </div>
+        )}
+
+        {tab === "rechazados" && (
+          <div style={{display:"flex",flexDirection:"column",gap:10}}>
+            {rejected.length === 0
+              ? <Empty icon="📭" text="Ningún fragmento rechazado."/>
+              : rejected.map(k => (
+                <div key={k.id} style={{background:"#0d1020",border:"1px solid #2a1a1a",borderRadius:10,padding:"12px 16px",borderLeft:"3px solid #f87171",opacity:0.65}}>
+                  <div style={{fontSize:11,fontWeight:600,color:"#f87171",marginBottom:2}}>{k.experto} · {k.cargo}</div>
+                  <div style={{fontSize:12,color:"#8a6a6a",fontFamily:"'IBM Plex Sans',sans-serif",marginTop:6,lineHeight:1.5}}>"{k.fragmento}"</div>
+                </div>
+              ))
+            }
+          </div>
+        )}
+
+        {tab === "fallas" && (
+          <div style={{display:"flex",flexDirection:"column",gap:10}}>
+            {logs.length === 0
+              ? <Empty icon="📋" text="No hay fallas registradas."/>
+              : logs.map(l => (
+                <div key={l.id} style={{background:"#0d1020",border:"1px solid #1a2a3a",borderRadius:10,padding:"12px 16px",borderLeft:"3px solid #44ddff"}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                    <div style={{flex:1}}>
+                      <div style={{fontSize:12,fontWeight:600,color:"#44ddff",marginBottom:4}}>{l.equipo}</div>
+                      <div style={{fontSize:11,color:"#7a9aaa",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.5}}>{l.descripcion}</div>
+                      {l.sintomas && <div style={{fontSize:10,color:"#4a6a7a",marginTop:3}}>Síntomas: {l.sintomas}</div>}
+                      {l.accion   && <div style={{fontSize:10,color:"#4a6a7a"}}>Acción: {l.accion}</div>}
+                      <div style={{fontSize:10,color:"#3a5a6a",marginTop:4}}>Por: {l.registradoPor} · Turno: {l.turno||"N/A"}</div>
+                    </div>
+                    <div style={{textAlign:"right",marginLeft:10,flexShrink:0}}>
+                      <div style={{fontSize:10,background:"#1a3a1a",borderRadius:20,padding:"2px 8px",color:"#00ff88",marginBottom:3}}>{l.estado}</div>
+                      <div style={{fontSize:10,color:"#2a4a5a"}}>{l.fecha}</div>
+                    </div>
+                  </div>
+                </div>
+              ))
+            }
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── HOOK DE VOZ ─────────────────────────────────────────────────────────────
+function useVoice() {
+  const [listening,  setListening]  = useState(false);
+  const [speaking,   setSpeaking]   = useState(false);
+  const [micError,   setMicError]   = useState(null);   // error visible al usuario
+  const synthRef = useRef(window.speechSynthesis || null);
+
+  useEffect(() => {
+    // Precargar voces TTS
+    const load = () => synthRef.current?.getVoices();
+    load();
+    if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = load;
+    return () => { synthRef.current?.cancel(); };
+  }, []);
+
+  // ── TTS ──────────────────────────────────────────────────────────────────
+  const speak = (text) => {
+    const synth = synthRef.current;
+    if (!synth) return;
+    synth.cancel();
+    const clean = text
+      .replace(/\*\*(.*?)\*\*/g, "$1")
+      .replace(/\n/g, ". ")
+      .replace(/[📋🔍🧠👷🤖⚠️✅❌]/g, "")
+      .slice(0, 400).trim();
+    if (!clean) return;
+    const utt = new SpeechSynthesisUtterance(clean);
+    utt.lang  = "es-ES";
+    utt.rate  = 0.88;   // ligeramente más lento — más robótico
+    utt.pitch = 0.35;   // pitch muy bajo — voz masculina robótica
+    const voices = synth.getVoices();
+    // Prioridad: voz masculina española → cualquier voz española → primera disponible
+    const v = voices.find(v => v.lang.startsWith("es") && /male|man|jorge|pablo|diego|carlos/i.test(v.name))
+           || voices.find(v => v.lang === "es-ES")
+           || voices.find(v => v.lang.startsWith("es"))
+           || voices[0];
+    if (v) utt.voice = v;
+    utt.onstart = () => setSpeaking(true);
+    utt.onend   = () => setSpeaking(false);
+    utt.onerror = () => setSpeaking(false);
+    synth.speak(utt);
+  };
+
+  const stopSpeaking = () => { synthRef.current?.cancel(); setSpeaking(false); };
+
+  // ── STT: llamar DIRECTAMENTE desde onClick ───────────────────────────────
+  const startListening = (onResult) => {
+    setMicError(null);
+
+    // 1. ¿Existe la API?
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      setMicError("Tu navegador no soporta reconocimiento de voz. Usa Chrome.");
+      return;
+    }
+
+    // 2. Crear instancia fresca cada vez
+    const rec = new SR();
+    rec.lang            = "es-ES";
+    rec.continuous      = false;
+    rec.interimResults  = false;
+    rec.maxAlternatives = 1;
+
+    rec.onstart = () => { setListening(true); setMicError(null); };
+    rec.onend   = () => setListening(false);
+
+    rec.onerror = (e) => {
+      setListening(false);
+      const msgs = {
+        "not-allowed"         : "Permiso de micrófono denegado. Ve a Configuración > Privacidad y permite el micrófono para Chrome.",
+        "service-not-allowed" : "Servicio de voz no permitido. Abre el archivo desde un servidor local o usa HTTPS.",
+        "network"             : "Sin conexión a internet. El reconocimiento de voz requiere internet.",
+        "no-speech"           : "No se detectó voz. Habla más cerca del micrófono.",
+        "audio-capture"       : "No se encontró micrófono. Verifica que esté conectado.",
+        "aborted"             : null,  // cancelado por el usuario, no mostrar error
+      };
+      const msg = msgs[e.error];
+      if (msg) setMicError(msg);
+      else if (e.error !== "aborted") setMicError("Error de voz: " + e.error);
+    };
+
+    rec.onresult = (e) => {
+      const text = e.results[0]?.[0]?.transcript?.trim();
+      if (text) { setMicError(null); onResult(text); }
+    };
+
+    try {
+      rec.start();
+    } catch(err) {
+      setMicError("Error al iniciar micrófono: " + err.message);
+      setListening(false);
+    }
+  };
+
+  // ¿La API existe en este browser? (check síncrono, no useState)
+  const supported = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+  return { listening, speaking, supported, micError, setMicError,
+           speak, stopSpeaking, startListening };
+}
+
+
+// ─── VISUALIZADOR DE AUDIO ────────────────────────────────────────────────────
+function AudioVisualizer({ listening, speaking, paused }) {
+  const canvasRef = useRef(null);
+  const animRef   = useRef(null);
+  const analyserRef = useRef(null); // reservado para uso futuro
+  const streamRef   = useRef(null);
+
+  // No usamos getUserMedia aquí — SpeechRecognition necesita acceso exclusivo al mic.
+  // La animación de escucha es simulada (igual de visual, sin conflicto de recursos).
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach(t => t.stop());
+      analyserRef.current = null;
+    };
+  }, []);
+
+  // Loop de animación
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const BAR_COUNT = 28;
+
+    const draw = () => {
+      animRef.current = requestAnimationFrame(draw);
+      const W = canvas.width, H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+
+      let levels = new Array(BAR_COUNT).fill(0);
+
+      if (!paused && listening) {
+        // Simular escucha — onda irregular que simula voz entrante
+        const t = Date.now() / 150;
+        for (let i = 0; i < BAR_COUNT; i++) {
+          levels[i] = 0.15 + 0.65 * Math.abs(
+            Math.sin(t * 1.3 + i * 0.5) * Math.sin(t * 0.8 + i * 0.25)
+          );
+        }
+      } else if (!paused && speaking) {
+        // Simular habla de KONO con onda senoidal animada
+        const t = Date.now() / 200;
+        for (let i = 0; i < BAR_COUNT; i++) {
+          levels[i] = 0.3 + 0.5 * Math.abs(
+            Math.sin(t + i * 0.4) * Math.cos(t * 0.7 + i * 0.2)
+          );
+        }
+      } else if (!paused) {
+        // Idle — onda suave muy pequeña
+        const t = Date.now() / 1000;
+        for (let i = 0; i < BAR_COUNT; i++) {
+          levels[i] = 0.04 + 0.06 * Math.abs(Math.sin(t + i * 0.3));
+        }
+      }
+
+      const barW   = W / BAR_COUNT;
+      const gap    = 2;
+      const color  = listening ? "#f87171" : speaking ? "#c084fc" : "#2a3a5a";
+      const glow   = listening ? "rgba(248,113,113,0.6)" : speaking ? "rgba(192,132,252,0.6)" : "transparent";
+
+      for (let i = 0; i < BAR_COUNT; i++) {
+        const h    = Math.max(3, levels[i] * H * 0.9);
+        const x    = i * barW + gap / 2;
+        const y    = (H - h) / 2;
+
+        // Glow
+        if (!paused && (listening || speaking)) {
+          ctx.shadowColor = glow;
+          ctx.shadowBlur  = 8;
+        } else {
+          ctx.shadowBlur = 0;
+        }
+
+        const grad = ctx.createLinearGradient(x, y, x, y + h);
+        grad.addColorStop(0, color);
+        grad.addColorStop(1, color + "55");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(x, y, barW - gap, h, 2);
+        ctx.fill();
+      }
+    };
+
+    draw();
+    return () => cancelAnimationFrame(animRef.current);
+  }, [listening, speaking, paused]);
+
+  return (
+    <canvas ref={canvasRef} width={320} height={80}
+      style={{ width:"100%", maxWidth:360, height:80, display:"block" }}/>
+  );
+}
+
+// ─── PANTALLA DE CONVERSACIÓN DE VOZ ─────────────────────────────────────────
+function VoiceConversationScreen({
+  user, messages, loading, robotMood, speaking, listening, micError, setMicError,
+  supported, onBack, onSendVoice, onSendText, speak, stopSpeaking, startListening,
+  knowledge
+}) {
+  const [paused,        setPaused]        = useState(false);
+  const [showTranscript,setShowTranscript] = useState(false);
+  const [textInput,     setTextInput]      = useState("");
+  const transcriptRef = useRef(null);
+
+  useEffect(() => {
+    if (showTranscript) {
+      setTimeout(() => {
+        transcriptRef.current?.scrollTo({ top:99999, behavior:"smooth" });
+      }, 100);
+    }
+  }, [messages, showTranscript]);
+
+  const lastKono = [...messages].reverse().find(m => m.role === "assistant");
+  const lastUser = [...messages].reverse().find(m => m.role === "user");
+
+  const statusText = micError
+    ? micError
+    : paused    ? "Conversación en pausa"
+    : speaking  ? "KONO está respondiendo..."
+    : listening ? "Escuchando... habla ahora"
+    : loading   ? "KONO está pensando..."
+    : "Toca el micrófono para hablar";
+
+  const statusColor = micError ? "#f87171"
+    : paused   ? "#4a4a6a"
+    : speaking ? "#c084fc"
+    : listening? "#f87171"
+    : loading  ? "#ffd700"
+    : "#5a6a8a";
+
+  return (
+    <div style={{
+      position:"relative", zIndex:1,
+      display:"flex", flexDirection:"column",
+      height:"100vh", overflow:"hidden",
+      background:"#070a12",
+      animation:"fadeIn 0.3s ease"
+    }}>
+
+      {/* ── Header ── */}
+      <div style={{
+        background:"#0a0d18", borderBottom:"1px solid #1a0a2a",
+        padding:"10px 16px", display:"flex", alignItems:"center",
+        gap:12, flexShrink:0
+      }}>
+        <button onClick={onBack}
+          style={{background:"#0f0a1e",border:"1px solid #2a1a4a",borderRadius:8,
+            padding:"7px 13px",color:"#c084fc",fontSize:12,
+            fontFamily:"'IBM Plex Mono',monospace",cursor:"pointer"}}>
+          ← MENÚ
+        </button>
+        <div style={{flex:1}}>
+          <div style={{fontSize:13,fontWeight:700,color:"#c084fc"}}>🧠 Resguardo de Experiencia</div>
+          <div style={{fontSize:9,color:"#3a2a5a"}}>KONO · {user?.name} · {knowledge.filter(k=>k.estado==="pendiente").length} fragmentos capturados</div>
+        </div>
+        <button onClick={()=>setShowTranscript(v=>!v)}
+          style={{
+            background:showTranscript?"rgba(192,132,252,0.2)":"#0f0a1e",
+            border:"1px solid #2a1a4a",borderRadius:8,
+            padding:"7px 12px",color:"#c084fc",fontSize:11,
+            fontFamily:"'IBM Plex Mono',monospace",cursor:"pointer",
+            transition:"all 0.2s"
+          }}>
+          📄 {showTranscript ? "Ocultar" : "Transcripción"}
+        </button>
+      </div>
+
+      {/* ── Error banner ── */}
+      {micError && (
+        <div style={{background:"rgba(248,113,113,0.1)",borderBottom:"1px solid rgba(248,113,113,0.2)",
+          padding:"8px 16px",display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
+          <span style={{fontSize:11,color:"#f87171",fontFamily:"'IBM Plex Sans',sans-serif",flex:1,lineHeight:1.4}}>
+            ⚠️ {micError}
+          </span>
+          <button onClick={()=>setMicError(null)}
+            style={{background:"none",border:"none",color:"#f87171",cursor:"pointer",fontSize:16}}>✕</button>
+        </div>
+      )}
+
+      {/* ── ZONA SUPERIOR (2/3): KONO ── */}
+      <div style={{
+        flex:2, display:"flex", flexDirection:"column",
+        alignItems:"center", justifyContent:"center",
+        padding:"24px 20px 0", gap:16,
+        position:"relative", overflow:"hidden"
+      }}>
+        {/* Glow de fondo */}
+        <div style={{
+          position:"absolute", width:280, height:280, borderRadius:"50%",
+          background: speaking
+            ? "radial-gradient(circle,rgba(192,132,252,0.12) 0%,transparent 70%)"
+            : listening
+            ? "radial-gradient(circle,rgba(248,113,113,0.1) 0%,transparent 70%)"
+            : "radial-gradient(circle,rgba(192,132,252,0.05) 0%,transparent 70%)",
+          transition:"background 0.5s",
+          pointerEvents:"none"
+        }}/>
+
+        {/* KONO grande */}
+        <div style={{
+          animation: speaking ? "float 1.5s ease-in-out infinite"
+            : listening       ? "float 2s ease-in-out infinite"
+            : paused          ? "none"
+            : "float 3.5s ease-in-out infinite",
+          filter: speaking
+            ? "drop-shadow(0 0 30px rgba(192,132,252,0.6))"
+            : listening
+            ? "drop-shadow(0 0 24px rgba(248,113,113,0.5))"
+            : "drop-shadow(0 0 16px rgba(192,132,252,0.25))",
+          transition:"filter 0.4s"
+        }}>
+          <KonoRobot size={160} animated mood={robotMood} speaking={speaking}/>
+        </div>
+
+        {/* Estado */}
+        <div style={{textAlign:"center"}}>
+          <div style={{
+            fontSize:13, fontFamily:"'IBM Plex Sans',sans-serif",
+            color: statusColor, transition:"color 0.3s",
+            fontWeight: (speaking||listening) ? 600 : 400,
+            minHeight:20
+          }}>
+            {statusText}
+          </div>
+
+          {/* Último texto KONO */}
+          {lastKono && !showTranscript && (
+            <div style={{
+              marginTop:10, maxWidth:280,
+              fontSize:12, color:"#7a6a9a",
+              fontFamily:"'IBM Plex Sans',sans-serif",
+              lineHeight:1.6, textAlign:"center",
+              display:"-webkit-box", WebkitLineClamp:3,
+              WebkitBoxOrient:"vertical", overflow:"hidden"
+            }}>
+              "{lastKono.content.replace(/\*\*(.*?)\*\*/g,"$1").slice(0,160)}{lastKono.content.length>160?"...":""}"
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── PANEL TRANSCRIPCIÓN (slide up sobre la zona KONO) ── */}
+      {showTranscript && (
+        <div style={{
+          position:"absolute", top:60, left:0, right:0,
+          bottom:220, zIndex:10,
+          background:"rgba(7,10,18,0.97)",
+          borderBottom:"1px solid #2a1a4a",
+          display:"flex", flexDirection:"column",
+          animation:"fadeIn 0.2s ease"
+        }}>
+          <div style={{padding:"10px 16px",borderBottom:"1px solid #1a1a2a",
+            fontSize:10,color:"#3a2a5a",letterSpacing:2,fontFamily:"'IBM Plex Mono',monospace"}}>
+            TRANSCRIPCIÓN COMPLETA · {messages.length} mensajes
+          </div>
+          <div ref={transcriptRef} style={{
+            flex:1, overflowY:"auto", padding:"12px 16px",
+            display:"flex", flexDirection:"column", gap:10,
+            WebkitOverflowScrolling:"touch"
+          }}>
+            {messages.map((m, i) => (
+              <div key={i} style={{
+                display:"flex", flexDirection:m.role==="user"?"row-reverse":"row",
+                gap:8, alignItems:"flex-start"
+              }}>
+                <div style={{
+                  fontSize:10, fontFamily:"'IBM Plex Mono',monospace",
+                  color:m.role==="assistant"?"#c084fc":"#9a9a9a",
+                  flexShrink:0, marginTop:2
+                }}>
+                  {m.role==="assistant"?"🤖":"👷"}
+                </div>
+                <div style={{
+                  maxWidth:"85%",
+                  background:m.role==="assistant"?"rgba(192,132,252,0.07)":"rgba(40,40,40,0.5)",
+                  border:`1px solid ${m.role==="assistant"?"rgba(192,132,252,0.15)":"rgba(60,60,60,0.5)"}`,
+                  borderRadius:m.role==="user"?"12px 3px 12px 12px":"3px 12px 12px 12px",
+                  padding:"8px 12px",
+                  fontSize:12, color:"#b0a0c8",
+                  fontFamily:"'IBM Plex Sans',sans-serif",
+                  lineHeight:1.6
+                }}>
+                  {m.content}
+                  <div style={{fontSize:9,color:"#3a2a5a",marginTop:4,textAlign:"right",display:"flex",justifyContent:"flex-end",gap:6}}>
+                    {m.voice&&<span>🎤</span>}{m.time}
+                  </div>
+                </div>
+              </div>
+            ))}
+            {loading && (
+              <div style={{display:"flex",gap:6,padding:"8px 12px"}}>
+                {[0,1,2].map(i=>(
+                  <div key={i} style={{width:7,height:7,borderRadius:"50%",background:"#c084fc",
+                    animation:`pulse 1.2s ease ${i*0.2}s infinite`}}/>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── ZONA INFERIOR (1/3): Visualizador + controles ── */}
+      <div style={{
+        flex:1, display:"flex", flexDirection:"column",
+        alignItems:"center", justifyContent:"space-around",
+        padding:"12px 20px 20px",
+        borderTop:"1px solid #1a0a2a",
+        background:"rgba(10,7,18,0.8)",
+        flexShrink:0
+      }}>
+
+        {/* Visualizador */}
+        <div style={{width:"100%",maxWidth:360}}>
+          <AudioVisualizer listening={listening} speaking={speaking} paused={paused}/>
+        </div>
+
+        {/* Label quién habla */}
+        <div style={{
+          fontSize:10, color: listening?"#f87171": speaking?"#c084fc":"#2a2a4a",
+          fontFamily:"'IBM Plex Mono',monospace", letterSpacing:2,
+          transition:"color 0.3s", height:14
+        }}>
+          {listening ? "● TÚ" : speaking ? "● KONO" : paused ? "⏸ PAUSADO" : ""}
+        </div>
+
+        {/* Controles */}
+        <div style={{display:"flex",alignItems:"center",gap:20}}>
+
+          {/* Pausa */}
+          <button onClick={()=>{
+              if (!paused) stopSpeaking();
+              setPaused(v=>!v);
+            }}
+            style={{
+              width:52, height:52, borderRadius:"50%",
+              background: paused ? "rgba(192,132,252,0.2)" : "rgba(40,30,60,0.8)",
+              border: `2px solid ${paused?"#c084fc":"#2a1a4a"}`,
+              color: paused?"#c084fc":"#4a3a6a",
+              fontSize:20, cursor:"pointer",
+              display:"flex",alignItems:"center",justifyContent:"center",
+              transition:"all 0.2s"
+            }}>
+            {paused ? "▶" : "⏸"}
+          </button>
+
+          {/* Micrófono — botón principal */}
+          <button
+            disabled={paused || loading}
+            onClick={() => {
+              if (paused || loading) return;
+              stopSpeaking();
+              startListening((text) => {
+                if (text) onSendVoice(text);
+              });
+            }}
+            style={{
+              width:76, height:76, borderRadius:"50%",
+              background: listening
+                ? "linear-gradient(135deg,#f87171,#dc2626)"
+                : (paused||loading)
+                ? "#1a1a2a"
+                : "linear-gradient(135deg,#7c3aed,#4c1d95)",
+              border:"none",
+              color:"#fff", fontSize:30, cursor: (paused||loading)?"not-allowed":"pointer",
+              display:"flex",alignItems:"center",justifyContent:"center",
+              boxShadow: listening
+                ? "0 0 0 8px rgba(248,113,113,0.2), 0 0 30px rgba(248,113,113,0.4)"
+                : (paused||loading) ? "none"
+                : "0 0 0 4px rgba(124,58,237,0.2), 0 0 20px rgba(124,58,237,0.3)",
+              transition:"all 0.25s",
+              animation: listening ? "listenPulse 1s ease infinite" : "none"
+            }}>
+            {listening ? "⏺" : "🎤"}
+          </button>
+
+          {/* Input texto */}
+          <button onClick={()=>setShowTranscript(v=>!v)}
+            style={{
+              width:52, height:52, borderRadius:"50%",
+              background: showTranscript?"rgba(192,132,252,0.2)":"rgba(40,30,60,0.8)",
+              border:`2px solid ${showTranscript?"#c084fc":"#2a1a4a"}`,
+              color: showTranscript?"#c084fc":"#4a3a6a",
+              fontSize:18, cursor:"pointer",
+              display:"flex",alignItems:"center",justifyContent:"center",
+              transition:"all 0.2s"
+            }}>
+            📄
+          </button>
+        </div>
+
+        {/* Input de texto opcional */}
+        <div style={{
+          width:"100%", maxWidth:340,
+          display:"flex", gap:8, alignItems:"center"
+        }}>
+          <input
+            value={textInput}
+            onChange={e=>setTextInput(e.target.value)}
+            onKeyDown={e=>{
+              if(e.key==="Enter"&&textInput.trim()&&!loading){
+                onSendText(textInput.trim());
+                setTextInput("");
+              }
+            }}
+            placeholder="O escribe tu respuesta..."
+            disabled={paused||loading}
+            style={{
+              flex:1, background:"#0d0a1a",
+              border:"1px solid #2a1a4a", borderRadius:20,
+              padding:"9px 14px", color:"#c0b0d8",
+              fontSize:12, fontFamily:"'IBM Plex Sans',sans-serif",
+              outline:"none", opacity: paused?0.4:1
+            }}
+            onFocus={e=>e.target.style.borderColor="#c084fc"}
+            onBlur={e=>e.target.style.borderColor="#2a1a4a"}
+          />
+          <button
+            disabled={!textInput.trim()||paused||loading}
+            onClick={()=>{ if(textInput.trim()){onSendText(textInput.trim());setTextInput("");} }}
+            style={{
+              background: textInput.trim()&&!paused&&!loading
+                ? "linear-gradient(135deg,#c084fc,#7c3aed)" : "#1a1a2a",
+              border:"none", borderRadius:"50%", width:38, height:38,
+              color: textInput.trim()&&!paused&&!loading?"#fff":"#2a2a4a",
+              fontSize:16, cursor: textInput.trim()&&!paused&&!loading?"pointer":"not-allowed",
+              display:"flex",alignItems:"center",justifyContent:"center",
+              transition:"all 0.2s", flexShrink:0
+            }}>→</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+// ─── PANTALLA IDLE DE KONO (pantalla principal de tablet) ────────────────────
+
+const FRASES = ['El conocimiento que no se comparte, se pierde.', 'Una planta que aprende nunca se detiene.', 'La mantención preventiva es la mejor inversión.', 'Un buen técnico conoce su máquina como a sí mismo.', 'El error de hoy es el aprendizaje de mañana.', 'La seguridad no es un costo, es un valor.', 'Cada falla tiene una historia. Cuéntala.', 'El conocimiento de los expertos es el mayor activo de esta planta.', 'Una máquina bien mantenida es una máquina que produce.', 'La experiencia que no se documenta, se jubila con quien la tiene.'];
+const SALUDOS = ['¡Hola! Soy KONO. ¿En qué puedo ayudarte hoy?', 'Buenas, aquí KONO. ¿Tienes alguna consulta sobre los equipos?', '¡Hola! ¿Necesitas ayuda con alguna máquina o procedimiento?', '¡Bienvenido! Soy KONO, tu asistente de planta. ¿En qué te ayudo?'];
+
+// Estados de KONO: idle, sleeping, reading, looking, alert, greeting, talking
+function useKonoBehavior(personPresent, personX) {
+  const [state,   setState]   = React.useState("idle");
+  const [eyeX,    setEyeX]    = React.useState(0);
+  const [eyeY,    setEyeY]    = React.useState(0);
+  const [frase,   setFrase]   = React.useState(null);
+  const [mood,    setMood]    = React.useState("neutral");
+  const timerRef  = React.useRef(null);
+  const idleCount = React.useRef(0);
+
+  // Seguir a la persona con los ojos
+  React.useEffect(() => {
+    if (personPresent && state !== "sleeping") {
+      // personX va de 0 (izquierda) a 1 (derecha) — centrar en 0.5
+      const targetX = Math.round((personX - 0.5) * 7);
+      setEyeX(prev => prev + (targetX - prev) * 0.15);
+    } else if (!personPresent) {
+      // Volver al centro suavemente
+      setEyeX(prev => prev * 0.92);
+      setEyeY(prev => prev * 0.92);
+    }
+  }, [personPresent, personX, state]);
+
+  // Máquina de estados autónoma
+  React.useEffect(() => {
+    if (personPresent) {
+      clearTimeout(timerRef.current);
+      idleCount.current = 0;
+      if (state === "sleeping" || state === "reading" || state === "looking") {
+        setState("alert");
+        setMood("happy");
+        setTimeout(() => setState("greeting"), 800);
+      } else if (state === "idle") {
+        setState("alert");
+        setMood("happy");
+        setTimeout(() => setState("greeting"), 600);
+      }
+    } else {
+      // Sin persona — comportamientos autónomos
+      const scheduleNext = () => {
+        const delays = [8000, 12000, 15000, 10000, 20000];
+        const delay  = delays[Math.floor(Math.random() * delays.length)];
+        timerRef.current = setTimeout(() => {
+          idleCount.current++;
+          const behaviors = ["looking", "reading", "sleeping", "idle", "frase"];
+          // Dormir solo si lleva mucho tiempo sin actividad
+          const pool = idleCount.current > 3
+            ? behaviors
+            : behaviors.filter(b => b !== "sleeping");
+          const next = pool[Math.floor(Math.random() * pool.length)];
+          if (next === "frase") {
+            const f = FRASES[Math.floor(Math.random() * FRASES.length)];
+            setFrase(f); setMood("happy");
+            setState("idle");
+            setTimeout(() => { setFrase(null); setMood("neutral"); scheduleNext(); }, 5000);
+          } else {
+            setState(next);
+            setMood(next === "sleeping" ? "neutral" : next === "reading" ? "thinking" : "neutral");
+            scheduleNext();
+          }
+        }, delay);
+      };
+      setState("idle"); setMood("neutral");
+      scheduleNext();
+      return () => clearTimeout(timerRef.current);
+    }
+  }, [personPresent]);
+
+  return { state, eyeX: Math.round(eyeX), eyeY: Math.round(eyeY), frase, mood };
+}
+
+function KonoIdleScreen({ onRequestAccess, speak, listening, startListening, stopSpeaking }) {
+  const videoRef    = React.useRef(null);
+  const canvasRef   = React.useRef(null);
+  const prevFrameRef= React.useRef(null);
+  const [personPresent, setPersonPresent] = React.useState(false);
+  const [personX,       setPersonX]       = React.useState(0.5);
+  const [cameraActive,  setCameraActive]  = React.useState(false);
+  const [cameraError,   setCameraError]   = React.useState(null);
+  const [greeted,       setGreeted]       = React.useState(false);
+  const [showAccess,    setShowAccess]    = React.useState(false);
+  const [time,          setTime]          = React.useState(new Date());
+  const greetTimeRef = React.useRef(0);
+
+  const { state, eyeX, eyeY, frase, mood } = useKonoBehavior(personPresent, personX);
+
+  // Reloj
+  React.useEffect(() => {
+    const t = setInterval(() => setTime(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Cámara + detección de movimiento
+  React.useEffect(() => {
+    let animId;
+    navigator.mediaDevices?.getUserMedia({ video: { facingMode:"user", width:320, height:240 }, audio:false })
+      .then(stream => {
+        setCameraActive(true);
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play();
+        }
+        const canvas  = canvasRef.current;
+        const ctx     = canvas?.getContext("2d", { willReadFrequently:true });
+        if (!ctx) return;
+
+        const detectMotion = () => {
+          animId = requestAnimationFrame(detectMotion);
+          if (!videoRef.current || videoRef.current.readyState < 2) return;
+          ctx.drawImage(videoRef.current, 0, 0, 80, 60);
+          const frame = ctx.getImageData(0, 0, 80, 60);
+          if (prevFrameRef.current) {
+            let diff = 0, xSum = 0, xCount = 0;
+            for (let i = 0; i < frame.data.length; i += 4) {
+              const d = Math.abs(frame.data[i]   - prevFrameRef.current[i])
+                      + Math.abs(frame.data[i+1] - prevFrameRef.current[i+1])
+                      + Math.abs(frame.data[i+2] - prevFrameRef.current[i+2]);
+              if (d > 30) {
+                diff++;
+                // Posición X del movimiento (0-1)
+                const px = (i/4) % 80;
+                xSum += px; xCount++;
+              }
+            }
+            const motionPct = diff / (80*60);
+            const present   = motionPct > 0.015;
+            setPersonPresent(present);
+            if (present && xCount > 0) {
+              // Invertir X porque la cámara es espejo
+              setPersonX(1 - (xSum / xCount / 80));
+            }
+          }
+          prevFrameRef.current = new Uint8Array(frame.data);
+        };
+        detectMotion();
+      })
+      .catch(err => {
+        setCameraError("Cámara no disponible");
+      });
+    return () => {
+      cancelAnimationFrame(animId);
+      videoRef.current?.srcObject?.getTracks().forEach(t => t.stop());
+    };
+  }, []);
+
+  // Saludo cuando detecta persona (máx 1 vez cada 30s)
+  React.useEffect(() => {
+    if (personPresent && !greeted) {
+      const now = Date.now();
+      if (now - greetTimeRef.current > 30000) {
+        greetTimeRef.current = now;
+        setGreeted(true);
+        const saludo = SALUDOS[Math.floor(Math.random() * SALUDOS.length)];
+        setTimeout(() => { speak(saludo); }, 800);
+        setTimeout(() => setGreeted(false), 35000);
+      }
+    }
+  }, [personPresent, greeted, speak]);
+
+  // Animaciones por estado
+  const konoAnimation = {
+    idle:     "float 4s ease-in-out infinite",
+    sleeping: "none",
+    reading:  "float 6s ease-in-out infinite",
+    looking:  "float 3s ease-in-out infinite",
+    alert:    "float 1.5s ease-in-out infinite",
+    greeting: "float 2s ease-in-out infinite",
+    talking:  "float 1.5s ease-in-out infinite",
+  }[state] || "float 4s ease-in-out infinite";
+
+  const konoFilter = personPresent
+    ? "drop-shadow(0 0 40px rgba(0,255,170,0.5))"
+    : state === "sleeping"
+    ? "drop-shadow(0 0 15px rgba(50,50,80,0.4))"
+    : "drop-shadow(0 0 25px rgba(68,221,255,0.3))";
+
+  const actualMood = state === "sleeping" ? "neutral"
+    : state === "reading"  ? "thinking"
+    : mood;
+
+  return (
+    <div style={{
+      position:"relative", width:"100vw", height:"100vh",
+      background:"#070a12", overflow:"hidden",
+      display:"flex", flexDirection:"column",
+      alignItems:"center", justifyContent:"space-between",
+    }}>
+      {/* Grid bg */}
+      <div style={{ position:"absolute", inset:0,
+        backgroundImage:"linear-gradient(rgba(68,221,255,0.02) 1px,transparent 1px),linear-gradient(90deg,rgba(68,221,255,0.02) 1px,transparent 1px)",
+        backgroundSize:"36px 36px", pointerEvents:"none" }}/>
+
+      {/* Glow de fondo dinámico */}
+      <div style={{
+        position:"absolute", width:500, height:500,
+        borderRadius:"50%", top:"50%", left:"50%",
+        transform:"translate(-50%,-50%)",
+        background: personPresent
+          ? "radial-gradient(circle,rgba(0,255,170,0.08) 0%,transparent 65%)"
+          : state==="sleeping"
+          ? "radial-gradient(circle,rgba(30,30,60,0.5) 0%,transparent 65%)"
+          : "radial-gradient(circle,rgba(68,221,255,0.05) 0%,transparent 65%)",
+        transition:"background 1.5s", pointerEvents:"none"
+      }}/>
+
+      {/* Header: hora + título */}
+      <div style={{
+        width:"100%", padding:"16px 24px",
+        display:"flex", justifyContent:"space-between", alignItems:"center",
+        position:"relative", zIndex:2
+      }}>
+        <div>
+          <div style={{ fontSize:10, color:"#2a4a5a", letterSpacing:4 }}>KNOWPLANT v9</div>
+          <div style={{ fontSize:11, color:"#1a3a4a", marginTop:2 }}>Sistema de Gestión de Conocimiento</div>
+        </div>
+        <div style={{ textAlign:"right" }}>
+          <div style={{ fontSize:28, fontWeight:300, color:"#1a3a5a", letterSpacing:2, fontFamily:"'IBM Plex Mono',monospace" }}>
+            {time.toLocaleTimeString("es-CL", {hour:"2-digit",minute:"2-digit"})}
+          </div>
+          <div style={{ fontSize:10, color:"#1a3a4a" }}>
+            {time.toLocaleDateString("es-CL",{weekday:"long",day:"numeric",month:"long"})}
+          </div>
+        </div>
+      </div>
+
+      {/* KONO central */}
+      <div style={{
+        flex:1, display:"flex", flexDirection:"column",
+        alignItems:"center", justifyContent:"center",
+        position:"relative", zIndex:2, gap:20
+      }}>
+        {/* Estado durmiendo */}
+        {state === "sleeping" && (
+          <div style={{ position:"absolute", top:-20, fontSize:22, animation:"float 3s ease-in-out infinite", opacity:0.6 }}>
+            💤
+          </div>
+        )}
+        {/* Estado leyendo */}
+        {state === "reading" && (
+          <div style={{ position:"absolute", top:-10, right:-30, fontSize:18, opacity:0.7 }}>📋</div>
+        )}
+
+        <div style={{ animation:konoAnimation, filter:konoFilter, transition:"filter 1s" }}>
+          <KonoRobot
+            size={window.innerWidth < 500 ? 220 : 280}
+            animated={state !== "sleeping"}
+            mood={actualMood}
+            speaking={false}
+            eyeX={state==="sleeping" ? 0 : eyeX}
+            eyeY={state==="sleeping" ? 2 : eyeY}
+          />
+        </div>
+
+        {/* Frase motivacional */}
+        {frase && (
+          <div style={{
+            maxWidth:320, textAlign:"center",
+            fontSize:14, color:"#5a8aaa",
+            fontFamily:"'IBM Plex Sans',sans-serif",
+            lineHeight:1.7, fontStyle:"italic",
+            animation:"fadeIn 0.8s ease",
+            padding:"0 20px"
+          }}>
+            "{frase}"
+          </div>
+        )}
+
+        {/* Estado idle sin frase */}
+        {!frase && !personPresent && state !== "sleeping" && (
+          <div style={{ fontSize:11, color:"#1a2a3a", fontFamily:"'IBM Plex Sans',sans-serif" }}>
+            {state === "reading" ? "Revisando procedimientos..." : state === "looking" ? "" : "En espera..."}
+          </div>
+        )}
+
+        {/* Saludo cuando detecta persona */}
+        {personPresent && (
+          <div style={{
+            fontSize:15, color:"#44ddff", fontFamily:"'IBM Plex Sans',sans-serif",
+            animation:"fadeIn 0.5s ease", textAlign:"center", maxWidth:300,
+            fontWeight:500
+          }}>
+            ¡Hola! ¿En qué puedo ayudarte?
+          </div>
+        )}
+      </div>
+
+      {/* Indicadores cámara */}
+      <div style={{
+        position:"absolute", top:16, left:"50%", transform:"translateX(-50%)",
+        display:"flex", gap:8, alignItems:"center", zIndex:3
+      }}>
+        {cameraActive && (
+          <div style={{ display:"flex", alignItems:"center", gap:5,
+            background:"rgba(0,0,0,0.4)", borderRadius:20, padding:"3px 10px" }}>
+            <div style={{ width:6, height:6, borderRadius:"50%",
+              background: personPresent?"#00ff88":"#f87171",
+              boxShadow: personPresent?"0 0 6px #00ff88":"none",
+              animation: personPresent?"pulse 1s ease infinite":"none"
+            }}/>
+            <span style={{ fontSize:9, color: personPresent?"#00ff88":"#f87171",
+              fontFamily:"'IBM Plex Mono',monospace", letterSpacing:1 }}>
+              {personPresent ? "PERSONA DETECTADA" : "SIN ACTIVIDAD"}
+            </span>
+          </div>
+        )}
+        {cameraError && (
+          <div style={{ fontSize:9, color:"#3a2a2a", fontFamily:"'IBM Plex Mono',monospace" }}>
+            📷 {cameraError}
+          </div>
+        )}
+      </div>
+
+      {/* Video oculto para procesar cámara */}
+      <video ref={videoRef} style={{display:"none"}} muted playsInline/>
+      <canvas ref={canvasRef} width={80} height={60} style={{display:"none"}}/>
+
+      {/* Botón solicitar acceso */}
+      <div style={{
+        padding:"20px 24px", width:"100%",
+        display:"flex", justifyContent:"center",
+        position:"relative", zIndex:2
+      }}>
+        <button
+          onClick={()=>setShowAccess(true)}
+          style={{
+            background:"rgba(68,221,255,0.07)",
+            border:"1px solid rgba(68,221,255,0.15)",
+            borderRadius:12, padding:"12px 32px",
+            color:"#2a6a8a", fontSize:12,
+            fontFamily:"'IBM Plex Mono',monospace",
+            cursor:"pointer", letterSpacing:2,
+            transition:"all 0.3s"
+          }}
+          onMouseOver={e=>{e.currentTarget.style.background="rgba(68,221,255,0.15)";e.currentTarget.style.color="#44ddff";e.currentTarget.style.borderColor="rgba(68,221,255,0.4)";}}
+          onMouseOut={e=>{e.currentTarget.style.background="rgba(68,221,255,0.07)";e.currentTarget.style.color="#2a6a8a";e.currentTarget.style.borderColor="rgba(68,221,255,0.15)";}}
+        >
+          🔐 SOLICITAR ACCESO
+        </button>
+      </div>
+
+      {/* Modal de acceso */}
+      {showAccess && (
+        <div style={{
+          position:"fixed", inset:0, zIndex:100,
+          background:"rgba(0,0,0,0.85)",
+          display:"flex", alignItems:"center", justifyContent:"center",
+          animation:"fadeIn 0.2s ease"
+        }}>
+          <div style={{
+            background:"#0d1020", border:"1px solid #1a3a5a",
+            borderRadius:16, padding:"32px 28px", width:"100%", maxWidth:320,
+          }}>
+            <div style={{ textAlign:"center", marginBottom:24 }}>
+              <KonoRobot size={70} mood="happy" animated/>
+              <div style={{ fontSize:15, fontWeight:700, color:"#44ddff", marginTop:10 }}>Identificarse</div>
+              <div style={{ fontSize:11, color:"#2a5a6a", marginTop:4, fontFamily:"'IBM Plex Sans',sans-serif" }}>
+                Ingresa tus credenciales para acceder
+              </div>
+            </div>
+            <AccessForm onSuccess={(u)=>{ onRequestAccess(u); setShowAccess(false); }} onCancel={()=>setShowAccess(false)} speak={speak}/>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Formulario de acceso con usuarios simulados
+const USERS_DB = [
+  { nombre:"Carlos Muñoz",  clave:"1234", rol:"Técnico de Mantención" },
+  { nombre:"Pedro Soto",    clave:"1234", rol:"Técnico de Mantención" },
+  { nombre:"Ana Torres",    clave:"5678", rol:"Operario" },
+  { nombre:"Marco Silva",   clave:"9012", rol:"Supervisor" },
+  { nombre:"Luis Contreras",clave:"3456", rol:"Jefe de Planta" },
+  { nombre:"Admin",         clave:"admin",rol:"Ingeniero" },
+];
+
+function AccessForm({ onSuccess, onCancel, speak }) {
+  const [nombre, setNombre] = React.useState("");
+  const [clave,  setClave]  = React.useState("");
+  const [error,  setError]  = React.useState("");
+  const [loading,setLoading]= React.useState(false);
+
+  const handleLogin = () => {
+    setError(""); setLoading(true);
+    setTimeout(() => {
+      const user = USERS_DB.find(
+        u => u.nombre.toLowerCase() === nombre.trim().toLowerCase() && u.clave === clave.trim()
+      );
+      if (user) {
+        speak(`Bienvenido ${user.nombre.split(" ")[0]}. Acceso concedido como ${user.rol}.`);
+        onSuccess({ name:user.nombre, role:user.rol });
+      } else {
+        setError("Nombre o clave incorrectos.");
+        speak("Credenciales incorrectas. Intenta nuevamente.");
+      }
+      setLoading(false);
+    }, 600);
+  };
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:12 }}>
+      <input
+        placeholder="Tu nombre completo"
+        value={nombre}
+        onChange={e=>setNombre(e.target.value)}
+        onKeyDown={e=>e.key==="Enter"&&handleLogin()}
+        autoFocus
+        style={{
+          background:"#070a12", border:"1px solid #1a3a5a",
+          borderRadius:10, padding:"12px 15px",
+          color:"#e0eef5", fontSize:13,
+          fontFamily:"'IBM Plex Sans',sans-serif", outline:"none"
+        }}
+        onFocus={e=>e.target.style.borderColor="#44ddff"}
+        onBlur={e=>e.target.style.borderColor="#1a3a5a"}
+      />
+      <input
+        placeholder="Clave"
+        type="password"
+        value={clave}
+        onChange={e=>setClave(e.target.value)}
+        onKeyDown={e=>e.key==="Enter"&&handleLogin()}
+        style={{
+          background:"#070a12", border:"1px solid #1a3a5a",
+          borderRadius:10, padding:"12px 15px",
+          color:"#e0eef5", fontSize:13,
+          fontFamily:"'IBM Plex Sans',sans-serif", outline:"none"
+        }}
+        onFocus={e=>e.target.style.borderColor="#44ddff"}
+        onBlur={e=>e.target.style.borderColor="#1a3a5a"}
+      />
+      {error && <div style={{ fontSize:12, color:"#f87171", textAlign:"center", fontFamily:"'IBM Plex Sans',sans-serif" }}>{error}</div>}
+      <button
+        onClick={handleLogin}
+        disabled={loading||!nombre.trim()||!clave.trim()}
+        style={{
+          background: loading||!nombre.trim()||!clave.trim()
+            ? "#1a1a30"
+            : "linear-gradient(135deg,#44ddff,#0090cc)",
+          border:"none", borderRadius:10, padding:"13px",
+          color: loading||!nombre.trim()||!clave.trim() ? "#2a2a50" : "#001828",
+          fontWeight:700, fontSize:13,
+          fontFamily:"'IBM Plex Mono',monospace",
+          cursor: loading||!nombre.trim()||!clave.trim() ? "not-allowed" : "pointer",
+          letterSpacing:1
+        }}>
+        {loading ? "Verificando..." : "INGRESAR →"}
+      </button>
+      <button
+        onClick={onCancel}
+        style={{
+          background:"none", border:"none",
+          color:"#2a4a5a", fontSize:12, cursor:"pointer",
+          fontFamily:"'IBM Plex Mono',monospace", padding:"6px"
+        }}>
+        Cancelar
+      </button>
+      <div style={{ fontSize:10, color:"#1a3a4a", textAlign:"center", fontFamily:"'IBM Plex Sans',sans-serif", marginTop:4 }}>
+        Usuarios demo: Carlos/Pedro (1234) · Ana (5678) · Marco (9012) · Luis (3456) · Admin (admin)
+      </div>
+    </div>
+  );
+}
+
+// ─── APP PRINCIPAL ────────────────────────────────────────────────────────────
+function KnowPlant() {
+  const [screen, setScreen]       = useState("idle");
+  const [user, setUser]           = useState(null);
+  const [loginForm, setLoginForm] = useState({ name:"", role:"" });
+  const [loginError, setLoginError] = useState("");
+  const [mode, setMode]           = useState(null);
+  const [messages, setMessages]   = useState([]);
+  const [input, setInput]         = useState("");
+  const [loading, setLoading]     = useState(false);
+  const [logs, setLogs]           = useState([]);
+  const [knowledge, setKnowledge] = useState([]);
+  const [sessions, setSessions]   = useState([]);  // sesiones completas de resguardo
+  // Estado flujo consulta guiada
+  const [consultaStep, setConsultaStep]   = useState("planta");   // planta|maquina|componente|problema|resultados
+  const [consultaData, setConsultaData]   = useState({ planta:null, maquina:null, componente:null, problema:"" });
+  const [consultaResult, setConsultaResult] = useState(null);
+  const [consultaLoading, setConsultaLoading] = useState(false);
+  const [robotMood, setRobotMood] = useState("neutral");
+  const bottomRef  = useRef(null);
+  const inputRef   = useRef(null);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+
+  const { listening, speaking, supported, micError, setMicError, speak, stopSpeaking, startListening } = useVoice();
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior:"smooth" });
+  }, [messages, loading]);
+
+  const now = () => new Date().toLocaleTimeString("es-CL", { hour:"2-digit", minute:"2-digit" });
+  const isSupervisor = user && ["Supervisor","Jefe de Planta","Ingeniero"].includes(user.role);
+  const pendingCount = knowledge.filter(k => k.estado === "pendiente").length;
+
+  const handleLogin = () => {
+    if (!loginForm.name.trim() || !loginForm.role) { setLoginError("Completa todos los campos."); return; }
+    setUser({ name:loginForm.name, role:loginForm.role });
+    setScreen("menu"); setRobotMood("happy"); setLoginError("");
+  };
+
+  const selectMode = (m) => {
+    setMode(m); setMessages([]); setScreen("chat");
+    setConsultaStep("planta");
+    setConsultaData({ planta:null, maquina:null, componente:null, problema:"" });
+    setConsultaResult(null);
+    const nombre = loginForm.name.split(" ")[0];
+    const greets = {
+      consulta:  `¡Hola ${nombre}! Soy KONO 👋\n\n¿Qué equipo o procedimiento quieres consultar?`,
+      registro:  `Hola ${nombre}, vamos a registrar una falla. 📋\n\n¿En qué equipo ocurrió el problema?`,
+      resguardo: `Hola ${nombre}, vamos a construir la bitácora técnica de los equipos. 🧠\n\n¿Con qué máquina o equipo quieres empezar? Puede ser el que mejor conoces o el más crítico para el proceso.`,
+    };
+    const initMsg = { role:"assistant", content:greets[m], time:now() };
+    setMessages([initMsg]);
+    setRobotMood(m === "resguardo" ? "happy" : "neutral");
+    if (m === "resguardo") {
+      setTimeout(() => speak(greets[m]), 700);
+    }
+    setTimeout(() => inputRef.current?.focus(), 300);
+  };
+
+  const goToMenu = () => {
+    stopSpeaking();
+    // Guardar sesión si es resguardo con mensajes
+    if (mode === "resguardo" && messagesRef.current.length > 1) {
+      const sess = {
+        id: Date.now(),
+        experto: user.name,
+        cargo: user.role,
+        fecha: new Date().toLocaleDateString("es-CL"),
+        messages: messagesRef.current,
+        hasVoice: messagesRef.current.some(m => m.voice),
+      };
+      setSessions(prev => [sess, ...prev]);
+    }
+    setScreen("menu"); setMode(null); setMessages([]); setInput("");
+    setConsultaStep("planta");
+    setConsultaData({ planta:null, maquina:null, componente:null, problema:"" });
+    setConsultaResult(null);
+  };
+
+  const extractLog = (text) => {
+    const match = text.match(/\[REGISTRO:({.*?})\]/s);
+    if (match) {
+      try {
+        const data = JSON.parse(match[1]);
+        setLogs(prev => [{ ...data, id:Date.now(), fecha:new Date().toLocaleDateString("es-CL"), hora:now(), estado:"Abierto", registradoPor:user.name }, ...prev]);
+        return text.replace(/\[REGISTRO:({.*?})\]/s, "").trim();
+      } catch {}
+    }
+    return text;
+  };
+
+  const saveFragment = (userMsg) => {
+    if (mode === "resguardo" && userMsg.length > 40) {
+      setKnowledge(prev => [...prev, {
+        id: Date.now(), experto:user.name, cargo:user.role, fragmento:userMsg,
+        fecha: new Date().toLocaleDateString("es-CL"),
+        sesion: messagesRef.current.filter(m => m.role === "user").length + 1,
+        estado: "pendiente",
+      }]);
+    }
+  };
+
+  const approveFragment = (id) => setKnowledge(prev => prev.map(k => k.id===id ? {...k,estado:"aprobado"} : k));
+  const rejectFragment  = (id) => setKnowledge(prev => prev.map(k => k.id===id ? {...k,estado:"rechazado"} : k));
+
+  const sendMessage = async (textOverride = null, isVoice = false) => {
+    // keep ref updated so handleTranscript can call it
+    const userMsg = (textOverride || input).trim();
+    if (!userMsg || loading) return;
+    setInput("");
+    const newMsgs = [...messagesRef.current, { role:"user", content:userMsg, time:now(), voice:isVoice }];
+    setMessages(newMsgs);
+    setLoading(true); setRobotMood("thinking");
+    saveFragment(userMsg);
+    const sys = mode==="consulta" ? PROMPT_CONSULTA : mode==="registro" ? PROMPT_REGISTRO : PROMPT_RESGUARDO;
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({
+          model:"claude-sonnet-4-20250514", max_tokens:1000, system:sys,
+          messages: newMsgs.map(m => ({ role:m.role, content:m.content })),
+        }),
+      });
+      const data = await res.json();
+      let reply = data.content?.[0]?.text || "Error al obtener respuesta.";
+      reply = extractLog(reply);
+      setMessages(prev => [...prev, { role:"assistant", content:reply, time:now() }]);
+      setRobotMood(mode==="resguardo"?"happy":"neutral");
+      if (mode === "resguardo") speak(reply);
+    } catch {
+      setMessages(prev => [...prev, { role:"assistant", content:"⚠️ Error de conexión.", time:now() }]);
+      setRobotMood("neutral");
+    } finally {
+      setLoading(false);
+      setTimeout(() => inputRef.current?.focus(), 100);
+    }
+  };
+
+  const modeConfig = {
+    consulta:  { label:"Consulta de Fallas",       color:"#44ddff", bg:"#001828", border:"#003a5a", icon:"🔍" },
+    registro:  { label:"Registro de Falla",          color:"#ffd700", bg:"#1a1400", border:"#3a2e00", icon:"📋" },
+    resguardo: { label:"Resguardo de Experiencia",   color:"#c084fc", bg:"#160d2a", border:"#3a1a6a", icon:"🧠" },
+  };
+
+  const isResguardo = mode === "resguardo";
+
+  return (
+    <div style={{fontFamily:"'IBM Plex Mono',monospace",background:"#070a12",minHeight:"100vh",color:"#c9d1d9",display:"flex",flexDirection:"column"}}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap');
+        *{box-sizing:border-box;margin:0;padding:0;}
+        html,body{height:100%;overflow:hidden;}
+        ::-webkit-scrollbar{width:3px;}
+        ::-webkit-scrollbar-thumb{background:#1e3050;border-radius:2px;}
+        @keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+        @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+        @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.25}}
+        @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+        @keyframes glow{0%,100%{filter:drop-shadow(0 4px 12px rgba(68,221,255,0.3))}50%{filter:drop-shadow(0 4px 24px rgba(68,221,255,0.7))}}
+        @keyframes happyGlow{0%,100%{filter:drop-shadow(0 4px 12px rgba(0,255,170,0.3))}50%{filter:drop-shadow(0 4px 28px rgba(0,255,170,0.8))}}
+        @keyframes voicePulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(192,132,252,0.4)}50%{transform:scale(1.08);box-shadow:0 0 0 12px rgba(192,132,252,0)}}
+        @keyframes listenPulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(248,113,113,0.5)}50%{transform:scale(1.1);box-shadow:0 0 0 14px rgba(248,113,113,0)}}
+        .kono-float{animation:float 3.5s ease-in-out infinite;}
+        .kono-glow{animation:glow 2.5s ease-in-out infinite;}
+        .kono-happy{animation:float 3.5s ease-in-out infinite,happyGlow 2s ease-in-out infinite;}
+        .menu-card{transition:all 0.22s;cursor:pointer;}
+        .menu-card:hover{transform:translateY(-4px)!important;filter:brightness(1.15);}
+        .menu-card:active{transform:scale(0.98)!important;}
+        .grid-bg{position:fixed;inset:0;background-image:linear-gradient(rgba(68,221,255,0.02) 1px,transparent 1px),linear-gradient(90deg,rgba(68,221,255,0.02) 1px,transparent 1px);background-size:36px 36px;pointer-events:none;z-index:0;}
+        .voice-btn{animation:voicePulse 2s ease-in-out infinite;}
+        .listen-btn{animation:listenPulse 1s ease-in-out infinite;}
+        details summary{list-style:none;}
+        details summary::-webkit-details-marker{display:none;}
+      `}</style>
+
+      <div className="grid-bg"/>
+      <div style={{position:"fixed",top:"-15%",right:"-10%",width:400,height:400,borderRadius:"50%",background:"radial-gradient(circle,rgba(68,221,255,0.05) 0%,transparent 65%)",pointerEvents:"none",zIndex:0}}/>
+      <div style={{position:"fixed",bottom:"-20%",left:"-10%",width:350,height:350,borderRadius:"50%",background:"radial-gradient(circle,rgba(192,132,252,0.05) 0%,transparent 65%)",pointerEvents:"none",zIndex:0}}/>
+
+      {/* ── IDLE / HOME (tablet siempre encendida) ── */}
+      {screen==="idle"&&(
+        <KonoIdleScreen
+          speak={speak}
+          listening={listening}
+          startListening={startListening}
+          stopSpeaking={stopSpeaking}
+          onRequestAccess={(u) => {
+            setUser(u);
+            setLoginForm({ name:u.name, role:u.role });
+            setScreen("menu");
+            setRobotMood("happy");
+          }}
+        />
+      )}
+
+      {/* ── LOGIN (fallback) ── */}
+      {screen==="login"&&(
+        <div style={{position:"relative",zIndex:1,flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:28,animation:"fadeIn 0.6s ease",overflowY:"auto",minHeight:"100vh"}}>
+          <div style={{fontSize:10,color:"#44ddff",letterSpacing:5,opacity:0.4,marginBottom:10}}>SISTEMA DE GESTIÓN DE CONOCIMIENTO</div>
+          <div style={{fontSize:24,fontWeight:700,color:"#fff",letterSpacing:2,marginBottom:32}}>KNOW<span style={{color:"#44ddff"}}>PLANT</span></div>
+          <div className="kono-happy" style={{marginBottom:16}}>
+            <KonoRobot size={120} animated mood="happy"/>
+          </div>
+          <div style={{fontSize:14,color:"#5a8a9a",marginBottom:6,fontWeight:500}}>¡Hola! Soy <strong style={{color:"#44ddff"}}>KONO</strong> 👋</div>
+          <div style={{fontSize:12,color:"#3a6a7a",marginBottom:32,textAlign:"center",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.7}}>
+            Tu asistente de conocimiento industrial.<br/>Identifícate para comenzar.
+          </div>
+          <div style={{width:"100%",maxWidth:300,display:"flex",flexDirection:"column",gap:10}}>
+            <input placeholder="Tu nombre completo" value={loginForm.name}
+              onChange={e=>setLoginForm(p=>({...p,name:e.target.value}))}
+              onKeyDown={e=>e.key==="Enter"&&handleLogin()}
+              style={{background:"#0d1828",border:"1px solid #1a3a4a",borderRadius:10,padding:"12px 15px",color:"#e0eef5",fontSize:13,fontFamily:"'IBM Plex Sans',sans-serif",outline:"none",transition:"border-color 0.2s"}}
+              onFocus={e=>e.target.style.borderColor="#44ddff"}
+              onBlur={e=>e.target.style.borderColor="#1a3a4a"}/>
+            <select value={loginForm.role} onChange={e=>setLoginForm(p=>({...p,role:e.target.value}))}
+              style={{background:"#0d1828",border:"1px solid #1a3a4a",borderRadius:10,padding:"12px 15px",color:loginForm.role?"#e0eef5":"#3a6a7a",fontSize:13,fontFamily:"'IBM Plex Sans',sans-serif",outline:"none",cursor:"pointer"}}>
+              <option value="">Selecciona tu cargo</option>
+              <option>Operario</option>
+              <option>Técnico de Mantención</option>
+              <option>Supervisor</option>
+              <option>Jefe de Planta</option>
+              <option>Ingeniero</option>
+            </select>
+            {loginError&&<div style={{fontSize:12,color:"#f87171",textAlign:"center",fontFamily:"'IBM Plex Sans',sans-serif"}}>{loginError}</div>}
+            <button onClick={handleLogin}
+              style={{background:"linear-gradient(135deg,#44ddff,#0090cc)",border:"none",borderRadius:10,padding:"13px",color:"#001828",fontWeight:700,fontSize:13,fontFamily:"'IBM Plex Mono',monospace",letterSpacing:1,cursor:"pointer",transition:"all 0.2s"}}
+              onMouseOver={e=>{e.currentTarget.style.transform="translateY(-2px)";e.currentTarget.style.boxShadow="0 8px 24px rgba(68,221,255,0.3)"}}
+              onMouseOut={e=>{e.currentTarget.style.transform="translateY(0)";e.currentTarget.style.boxShadow="none"}}>
+              INGRESAR →
+            </button>
+          </div>
+          <div style={{marginTop:24,fontSize:10,color:"#1a3a4a",letterSpacing:2}}>KNOWPLANT v9 © 2025</div>
+        </div>
+      )}
+
+      {/* ── MENÚ ── */}
+      {screen==="menu"&&(
+        <div style={{position:"relative",zIndex:1,flex:1,display:"flex",flexDirection:"column",alignItems:"center",padding:"18px 18px",animation:"fadeIn 0.4s ease",overflowY:"auto",minHeight:"100vh"}}>
+          <div style={{width:"100%",maxWidth:460,display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
+            <div>
+              <div style={{fontSize:10,color:"#3a6a7a",letterSpacing:3,marginBottom:2}}>BIENVENIDO</div>
+              <div style={{fontSize:15,fontWeight:600,color:"#e0eef5"}}>{user?.name} <span style={{color:"#3a6a7a",fontSize:11}}>/ {user?.role}</span></div>
+            </div>
+            <button onClick={()=>{setScreen("idle");setUser(null);setLoginForm({name:"",role:""});}}
+              style={{background:"none",border:"1px solid #1a3a4a",borderRadius:8,padding:"6px 12px",color:"#3a6a7a",fontSize:11,cursor:"pointer",fontFamily:"'IBM Plex Mono',monospace"}} onClick={()=>{setScreen("idle");setUser(null);setLoginForm({name:"",role:""})}}>
+              SALIR
+            </button>
+          </div>
+          <div className="kono-float kono-glow" style={{marginBottom:10}}>
+            <KonoRobot size={90} animated mood="happy"/>
+          </div>
+          <div style={{fontSize:13,color:"#5a8aaa",marginBottom:20,textAlign:"center",fontFamily:"'IBM Plex Sans',sans-serif"}}>¿Qué deseas hacer hoy?</div>
+          <div style={{width:"100%",maxWidth:460,display:"flex",flexDirection:"column",gap:10}}>
+            <div className="menu-card" onClick={()=>selectMode("consulta")}
+              style={{background:"linear-gradient(135deg,#001828,#002838)",border:"1px solid #003a5a",borderRadius:14,padding:"15px 18px",display:"flex",alignItems:"center",gap:14}}>
+              <div style={{width:46,height:46,borderRadius:12,background:"rgba(68,221,255,0.1)",border:"1px solid rgba(68,221,255,0.2)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0}}>🔍</div>
+              <div><div style={{fontWeight:600,color:"#44ddff",fontSize:13,marginBottom:2}}>Consulta de Fallas Históricas</div>
+              <div style={{fontSize:11,color:"#3a6a7a",fontFamily:"'IBM Plex Sans',sans-serif"}}>Busca por planta, máquina, componente y síntoma</div></div>
+              <div style={{marginLeft:"auto",color:"#003a5a",fontSize:22}}>›</div>
+            </div>
+            <div className="menu-card" onClick={()=>selectMode("registro")}
+              style={{background:"linear-gradient(135deg,#1a1400,#2a2000)",border:"1px solid #3a2e00",borderRadius:14,padding:"15px 18px",display:"flex",alignItems:"center",gap:14}}>
+              <div style={{width:46,height:46,borderRadius:12,background:"rgba(255,215,0,0.1)",border:"1px solid rgba(255,215,0,0.2)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0}}>📋</div>
+              <div><div style={{fontWeight:600,color:"#ffd700",fontSize:13,marginBottom:2}}>Registrar Falla o Evento</div>
+              <div style={{fontSize:11,color:"#3a6a7a",fontFamily:"'IBM Plex Sans',sans-serif"}}>Documenta incidentes y acciones tomadas en planta</div></div>
+              <div style={{marginLeft:"auto",color:"#3a2e00",fontSize:22}}>›</div>
+            </div>
+            <div className="menu-card" onClick={()=>selectMode("resguardo")}
+              style={{background:"linear-gradient(135deg,#120820,#1e1038)",border:"2px solid #4a1a8a",borderRadius:14,padding:"15px 18px",display:"flex",alignItems:"center",gap:14,position:"relative",overflow:"hidden"}}>
+              <div style={{position:"absolute",top:0,right:0,background:"linear-gradient(135deg,#7c3aed,#4a1a8a)",fontSize:9,fontWeight:700,color:"#fff",padding:"3px 10px",borderRadius:"0 14px 0 8px",letterSpacing:1}}>DESTACADO</div>
+              <div style={{width:46,height:46,borderRadius:12,background:"rgba(192,132,252,0.15)",border:"1px solid rgba(192,132,252,0.3)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0}}>🧠</div>
+              <div><div style={{fontWeight:700,color:"#c084fc",fontSize:13,marginBottom:2}}>Resguardo de Experiencia</div>
+              <div style={{fontSize:11,color:"#5a4a7a",fontFamily:"'IBM Plex Sans',sans-serif"}}>KONO construye la bitácora técnica de los equipos</div></div>
+              <div style={{marginLeft:"auto",color:"#4a1a8a",fontSize:22}}>›</div>
+            </div>
+            {isSupervisor&&(
+              <div className="menu-card" onClick={()=>setScreen("supervisor")}
+                style={{background:"linear-gradient(135deg,#080a18,#101428)",border:"2px solid #1e1e50",borderRadius:14,padding:"15px 18px",display:"flex",alignItems:"center",gap:14,position:"relative"}}>
+                {pendingCount>0&&<div style={{position:"absolute",top:-8,right:10,background:"#f87171",borderRadius:"50%",width:22,height:22,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700,color:"#fff",border:"2px solid #070a12"}}>{pendingCount}</div>}
+                <div style={{width:46,height:46,borderRadius:12,background:"rgba(192,132,252,0.1)",border:"1px solid rgba(192,132,252,0.25)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0}}>🛡️</div>
+                <div><div style={{fontWeight:700,color:"#c084fc",fontSize:13,marginBottom:2}}>Panel de Supervisor</div>
+                <div style={{fontSize:11,color:"#3a3a6a",fontFamily:"'IBM Plex Sans',sans-serif"}}>Análisis IA · Validación · Incongruencias</div></div>
+                <div style={{marginLeft:"auto",color:"#1e1e50",fontSize:22}}>›</div>
+              </div>
+            )}
+          </div>
+          <div style={{width:"100%",maxWidth:460,marginTop:14,display:"flex",gap:8}}>
+            {[
+              {label:"Fallas\nRegistradas",  value:logs.length,      color:"#ffd700"},
+              {label:"Fragmentos\nGuardados", value:knowledge.length, color:"#c084fc"},
+              {label:"Sesiones\nResguardo",   value:sessions.length,  color:"#44ddff"},
+            ].map((s,i)=>(
+              <div key={i} style={{flex:1,background:"#0d1020",border:"1px solid #1a1a30",borderRadius:10,padding:"8px 10px",textAlign:"center"}}>
+                <div style={{fontSize:20,fontWeight:700,color:s.color}}>{s.value}</div>
+                <div style={{fontSize:8,color:"#2a2a4a",letterSpacing:0.5,marginTop:2,whiteSpace:"pre-line",lineHeight:1.3}}>{s.label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+
+      {/* ── CONSULTA GUIADA ── */}
+      {screen==="chat" && mode==="consulta" && (
+        <div style={{position:"relative",zIndex:1,display:"flex",flexDirection:"column",height:"100vh",overflow:"hidden",animation:"fadeIn 0.3s ease"}}>
+
+          {/* Header */}
+          <div style={{background:"#0a0d18",borderBottom:"1px solid #003a5a44",padding:"10px 14px",display:"flex",alignItems:"center",gap:10,flexShrink:0}}>
+            <button onClick={goToMenu}
+              style={{background:"#0d1020",border:"1px solid #003a5a",borderRadius:8,padding:"7px 12px",color:"#44ddff",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",cursor:"pointer",flexShrink:0}}>
+              ← MENÚ
+            </button>
+            <div style={{display:"flex",alignItems:"center",gap:8,flex:1,minWidth:0}}>
+              <KonoRobot size={32} animated mood={consultaLoading?"thinking":"neutral"}/>
+              <div>
+                <div style={{fontSize:12,fontWeight:600,color:"#44ddff"}}>🔍 Consulta de Fallas Históricas</div>
+                <div style={{fontSize:9,color:"#2a4a5a"}}>KONO · {user?.name}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Breadcrumb */}
+          <div style={{background:"#080b14",borderBottom:"1px solid #0d1a28",padding:"7px 16px",display:"flex",gap:6,alignItems:"center",flexShrink:0,overflowX:"auto"}}>
+            {[
+              { key:"planta",     label: consultaData.planta?.nombre    || "Planta",      done: !!consultaData.planta },
+              { key:"maquina",    label: consultaData.maquina?.nombre   || "Máquina",     done: !!consultaData.maquina },
+              { key:"componente", label: consultaData.componente        || "Componente",  done: !!consultaData.componente },
+              { key:"problema",   label: "Problema",                                      done: consultaStep==="resultados" },
+            ].map((s, i) => (
+              <div key={s.key} style={{display:"flex",alignItems:"center",gap:6,flexShrink:0}}>
+                {i>0 && <span style={{color:"#1a3a4a",fontSize:12}}>›</span>}
+                <span style={{
+                  fontSize:10, fontFamily:"'IBM Plex Mono',monospace",
+                  color: consultaStep===s.key ? "#44ddff" : s.done ? "#2a7a5a" : "#1a3a4a",
+                  fontWeight: consultaStep===s.key ? 700 : 400,
+                }}>
+                  {s.done && consultaStep!==s.key ? "✓ " : ""}{s.label}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {/* Contenido principal — scroll */}
+          <div style={{flex:1,overflowY:"auto",padding:16,WebkitOverflowScrolling:"touch"}}>
+
+            {/* PASO 1: Seleccionar planta */}
+            {consultaStep==="planta" && (
+              <div style={{animation:"fadeUp 0.3s ease"}}>
+                <div style={{display:"flex",gap:10,alignItems:"flex-start",marginBottom:20}}>
+                  <div style={{width:36,height:36,borderRadius:10,background:"#001828",border:"1px solid #003a5a",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                    <KonoRobot size={30} mood="happy"/>
+                  </div>
+                  <div style={{background:"#001828",border:"1px solid #003a5a",borderRadius:"4px 14px 14px 14px",padding:"12px 15px",maxWidth:"82%"}}>
+                    <p style={{fontSize:13,color:"#ccd8e0",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.7,margin:0}}>
+                      Hola {user?.name?.split(" ")[0]}, voy a ayudarte a buscar fallas históricas. 🔍<br/><br/>
+                      <strong style={{color:"#44ddff"}}>¿Sobre qué planta de producción quieres consultar?</strong>
+                    </p>
+                  </div>
+                </div>
+                <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                  {PLANTAS.map(p => (
+                    <button key={p.id} onClick={() => { setConsultaData(d=>({...d,planta:p})); setConsultaStep("maquina"); }}
+                      style={{background:"#0d1828",border:"1px solid #1a3a4a",borderRadius:12,padding:"14px 16px",textAlign:"left",cursor:"pointer",transition:"all 0.2s",display:"flex",alignItems:"center",gap:12}}
+                      onMouseOver={e=>{e.currentTarget.style.borderColor="#44ddff";e.currentTarget.style.background="#001828"}}
+                      onMouseOut={e=>{e.currentTarget.style.borderColor="#1a3a4a";e.currentTarget.style.background="#0d1828"}}>
+                      <span style={{fontSize:22}}>🏭</span>
+                      <div>
+                        <div style={{fontSize:13,fontWeight:600,color:"#e0eef5"}}>{p.nombre}</div>
+                        <div style={{fontSize:10,color:"#3a6a7a"}}>{p.ubicacion}</div>
+                      </div>
+                      <span style={{marginLeft:"auto",color:"#1a3a4a",fontSize:18}}>›</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* PASO 2: Seleccionar máquina */}
+            {consultaStep==="maquina" && (
+              <div style={{animation:"fadeUp 0.3s ease"}}>
+                <div style={{display:"flex",gap:10,alignItems:"flex-start",marginBottom:20}}>
+                  <div style={{width:36,height:36,borderRadius:10,background:"#001828",border:"1px solid #003a5a",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                    <KonoRobot size={30} mood="happy"/>
+                  </div>
+                  <div style={{background:"#001828",border:"1px solid #003a5a",borderRadius:"4px 14px 14px 14px",padding:"12px 15px",maxWidth:"82%"}}>
+                    <p style={{fontSize:13,color:"#ccd8e0",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.7,margin:0}}>
+                      Planta seleccionada: <strong style={{color:"#44ddff"}}>{consultaData.planta?.nombre}</strong><br/><br/>
+                      <strong style={{color:"#44ddff"}}>¿Sobre qué máquina o equipo quieres consultar?</strong>
+                    </p>
+                  </div>
+                </div>
+                <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                  {(MAQUINAS[consultaData.planta?.id] || []).map(m => (
+                    <button key={m.id} onClick={() => { setConsultaData(d=>({...d,maquina:m})); setConsultaStep("componente"); }}
+                      style={{background:"#0d1828",border:"1px solid #1a3a4a",borderRadius:12,padding:"14px 16px",textAlign:"left",cursor:"pointer",transition:"all 0.2s",display:"flex",alignItems:"center",gap:12}}
+                      onMouseOver={e=>{e.currentTarget.style.borderColor="#44ddff";e.currentTarget.style.background="#001828"}}
+                      onMouseOut={e=>{e.currentTarget.style.borderColor="#1a3a4a";e.currentTarget.style.background="#0d1828"}}>
+                      <span style={{fontSize:22}}>⚙️</span>
+                      <div>
+                        <div style={{fontSize:13,fontWeight:600,color:"#e0eef5"}}>{m.nombre}</div>
+                        <div style={{fontSize:10,color:"#3a6a7a"}}>{m.area}</div>
+                      </div>
+                      <span style={{marginLeft:"auto",color:"#1a3a4a",fontSize:18}}>›</span>
+                    </button>
+                  ))}
+                </div>
+                <button onClick={()=>setConsultaStep("planta")} style={{
+                  display:"inline-flex", alignItems:"center", gap:6,
+                  marginTop:12, background:"#0a0d18",
+                  border:"1px solid #1a3a4a", borderRadius:8,
+                  padding:"7px 14px", color:"#4a8aaa",
+                  fontSize:12, cursor:"pointer",
+                  fontFamily:"'IBM Plex Mono',monospace",
+                  transition:"all 0.2s"
+                }}
+                onMouseOver={e=>{e.currentTarget.style.borderColor="#44ddff";e.currentTarget.style.color="#44ddff"}}
+                onMouseOut={e=>{e.currentTarget.style.borderColor="#1a3a4a";e.currentTarget.style.color="#4a8aaa"}}>
+                  ← Cambiar planta
+                </button>
+              </div>
+            )}
+
+            {/* PASO 3: Seleccionar componente */}
+            {consultaStep==="componente" && (
+              <div style={{animation:"fadeUp 0.3s ease"}}>
+                <div style={{display:"flex",gap:10,alignItems:"flex-start",marginBottom:20}}>
+                  <div style={{width:36,height:36,borderRadius:10,background:"#001828",border:"1px solid #003a5a",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                    <KonoRobot size={30} mood="happy"/>
+                  </div>
+                  <div style={{background:"#001828",border:"1px solid #003a5a",borderRadius:"4px 14px 14px 14px",padding:"12px 15px",maxWidth:"82%"}}>
+                    <p style={{fontSize:13,color:"#ccd8e0",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.7,margin:0}}>
+                      Equipo: <strong style={{color:"#44ddff"}}>{consultaData.maquina?.nombre}</strong><br/><br/>
+                      <strong style={{color:"#44ddff"}}>¿En qué componente ocurre la falla?</strong><br/>
+                      <span style={{fontSize:11,color:"#3a6a7a"}}>Selecciona un componente específico o "Toda la máquina" para ver el historial completo.</span>
+                    </p>
+                  </div>
+                </div>
+                <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                  {(COMPONENTES[consultaData.maquina?.id] || ["Toda la máquina"]).map((comp, i) => {
+                    const esToda = comp === "Toda la máquina";
+                    return (
+                      <button key={i} onClick={() => { setConsultaData(d=>({...d,componente:comp})); setConsultaStep("problema"); }}
+                        style={{
+                          background: esToda ? "#0d1a28" : "#0a0f1a",
+                          border: esToda ? "1px solid #1a4a6a" : "1px solid #1a2a3a",
+                          borderRadius:12, padding:"12px 16px", textAlign:"left", cursor:"pointer",
+                          transition:"all 0.2s", display:"flex", alignItems:"center", gap:10,
+                          marginTop: esToda ? 4 : 0,
+                        }}
+                        onMouseOver={e=>{e.currentTarget.style.borderColor="#44ddff";e.currentTarget.style.background="#001828"}}
+                        onMouseOut={e=>{e.currentTarget.style.borderColor=esToda?"#1a4a6a":"#1a2a3a";e.currentTarget.style.background=esToda?"#0d1a28":"#0a0f1a"}}>
+                        <span style={{fontSize:18}}>{esToda?"🔧":"🔩"}</span>
+                        <span style={{fontSize:13,color: esToda?"#44ddff":"#c0d0e0",fontWeight:esToda?600:400}}>{comp}</span>
+                        <span style={{marginLeft:"auto",color:"#1a3a4a",fontSize:16}}>›</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <button onClick={()=>setConsultaStep("maquina")} style={{
+                  display:"inline-flex", alignItems:"center", gap:6,
+                  marginTop:12, background:"#0a0d18",
+                  border:"1px solid #1a3a4a", borderRadius:8,
+                  padding:"7px 14px", color:"#4a8aaa",
+                  fontSize:12, cursor:"pointer",
+                  fontFamily:"'IBM Plex Mono',monospace",
+                  transition:"all 0.2s"
+                }}
+                onMouseOver={e=>{e.currentTarget.style.borderColor="#44ddff";e.currentTarget.style.color="#44ddff"}}
+                onMouseOut={e=>{e.currentTarget.style.borderColor="#1a3a4a";e.currentTarget.style.color="#4a8aaa"}}>
+                  ← Cambiar máquina
+                </button>
+              </div>
+            )}
+
+            {/* PASO 4: Describir problema */}
+            {consultaStep==="problema" && (
+              <div style={{animation:"fadeUp 0.3s ease"}}>
+                <div style={{display:"flex",gap:10,alignItems:"flex-start",marginBottom:20}}>
+                  <div style={{width:36,height:36,borderRadius:10,background:"#001828",border:"1px solid #003a5a",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                    <KonoRobot size={30} mood="thinking"/>
+                  </div>
+                  <div style={{background:"#001828",border:"1px solid #003a5a",borderRadius:"4px 14px 14px 14px",padding:"12px 15px",maxWidth:"82%"}}>
+                    <p style={{fontSize:13,color:"#ccd8e0",fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.7,margin:0}}>
+                      Componente: <strong style={{color:"#44ddff"}}>{consultaData.componente}</strong><br/><br/>
+                      <strong style={{color:"#44ddff"}}>¿Qué le está pasando a la máquina?</strong><br/>
+                      <span style={{fontSize:11,color:"#3a6a7a"}}>Descríbelo con tus palabras: ruido, vibración, fuga, parada, etc.</span>
+                    </p>
+                  </div>
+                </div>
+                <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                  {/* Sugerencias rápidas */}
+                  <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:4}}>
+                    {["Ruido anormal","Vibración excesiva","Fuga de aceite/líquido","Sobrecalentamiento","No arranca","Parada repentina","Pérdida de presión","Baja eficiencia"].map(s=>(
+                      <button key={s} onClick={()=>setConsultaData(d=>({...d,problema:s}))}
+                        style={{background:"#0d1020",border:"1px solid #1a2a3a",borderRadius:20,padding:"5px 11px",fontSize:11,color:"#6a8aaa",cursor:"pointer",transition:"all 0.15s",fontFamily:"'IBM Plex Sans',sans-serif"}}
+                        onMouseOver={e=>{e.currentTarget.style.borderColor="#44ddff";e.currentTarget.style.color="#44ddff"}}
+                        onMouseOut={e=>{e.currentTarget.style.borderColor="#1a2a3a";e.currentTarget.style.color="#6a8aaa"}}>
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    value={consultaData.problema}
+                    onChange={e=>setConsultaData(d=>({...d,problema:e.target.value}))}
+                    placeholder="Ej: Hay un ruido metálico cuando arranca y vibra más de lo normal..."
+                    rows={3}
+                    style={{background:"#0d1020",border:"1px solid #1a3a4a",borderRadius:10,padding:"12px 14px",color:"#e0eef5",fontSize:13,fontFamily:"'IBM Plex Sans',sans-serif",outline:"none",resize:"none",lineHeight:1.6}}
+                    onFocus={e=>e.target.style.borderColor="#44ddff"}
+                    onBlur={e=>e.target.style.borderColor="#1a3a4a"}
+                  />
+                  <button
+                    onClick={async () => {
+                      if (!consultaData.problema.trim()) return;
+                      setConsultaStep("resultados");
+                      setConsultaLoading(true);
+                      setConsultaResult(null);
+                      const historial = (HISTORIAL_FALLAS[consultaData.maquina?.id] || {})[consultaData.componente] || [];
+                      const fragmentosAprobados = knowledge.filter(k=>k.estado==="aprobado");
+                      const prompt = buildConsultaPrompt(
+                        consultaData.planta?.nombre,
+                        consultaData.maquina?.nombre,
+                        consultaData.componente,
+                        consultaData.problema,
+                        historial,
+                        fragmentosAprobados,
+                        logs
+                      );
+                      try {
+                        const res = await fetch("https://api.anthropic.com/v1/messages", {
+                          method:"POST", headers:{"Content-Type":"application/json"},
+                          body: JSON.stringify({ model:"claude-sonnet-4-20250514", max_tokens:1000, messages:[{role:"user",content:prompt}] })
+                        });
+                        const data = await res.json();
+                        setConsultaResult(data.content?.[0]?.text || "Sin respuesta.");
+                      } catch {
+                        setConsultaResult("⚠️ Error de conexión. Intenta de nuevo.");
+                      } finally {
+                        setConsultaLoading(false);
+                      }
+                    }}
+                    disabled={!consultaData.problema.trim()}
+                    style={{background:consultaData.problema.trim()?"linear-gradient(135deg,#44ddff,#0090cc)":"#1a1a30",border:"none",borderRadius:10,padding:"13px",color:consultaData.problema.trim()?"#001828":"#2a2a50",fontWeight:700,fontSize:13,fontFamily:"'IBM Plex Mono',monospace",cursor:consultaData.problema.trim()?"pointer":"not-allowed",transition:"all 0.2s"}}>
+                    🔍 BUSCAR FALLAS SIMILARES →
+                  </button>
+                </div>
+                <button onClick={()=>setConsultaStep("componente")} style={{
+                  display:"inline-flex", alignItems:"center", gap:6,
+                  marginTop:12, background:"#0a0d18",
+                  border:"1px solid #1a3a4a", borderRadius:8,
+                  padding:"7px 14px", color:"#4a8aaa",
+                  fontSize:12, cursor:"pointer",
+                  fontFamily:"'IBM Plex Mono',monospace",
+                  transition:"all 0.2s"
+                }}
+                onMouseOver={e=>{e.currentTarget.style.borderColor="#44ddff";e.currentTarget.style.color="#44ddff"}}
+                onMouseOut={e=>{e.currentTarget.style.borderColor="#1a3a4a";e.currentTarget.style.color="#4a8aaa"}}>
+                  ← Cambiar componente
+                </button>
+              </div>
+            )}
+
+            {/* PASO 5: Resultados */}
+            {consultaStep==="resultados" && (
+              <div style={{animation:"fadeUp 0.3s ease"}}>
+
+                {/* Resumen de consulta */}
+                <div style={{background:"#080b14",border:"1px solid #1a2a3a",borderRadius:10,padding:"10px 14px",marginBottom:14,display:"flex",flexWrap:"wrap",gap:8}}>
+                  {[
+                    {label:"Planta",      val:consultaData.planta?.nombre},
+                    {label:"Equipo",      val:consultaData.maquina?.nombre},
+                    {label:"Componente",  val:consultaData.componente},
+                  ].map((item,i)=>(
+                    <div key={i} style={{display:"flex",gap:5,alignItems:"center"}}>
+                      <span style={{fontSize:9,color:"#2a4a5a",letterSpacing:1}}>{item.label.toUpperCase()}:</span>
+                      <span style={{fontSize:11,color:"#44ddff",fontFamily:"'IBM Plex Mono',monospace"}}>{item.val}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Problema consultado */}
+                <div style={{background:"#0d1f0d",border:"1px solid #1e3a1e",borderRadius:"14px 4px 14px 14px",padding:"10px 14px",marginBottom:14,fontSize:12,color:"#a8c8a8",fontFamily:"'IBM Plex Sans',sans-serif",textAlign:"right"}}>
+                  👷 "{consultaData.problema}"
+                </div>
+
+                {/* Respuesta KONO */}
+                {consultaLoading ? (
+                  <div style={{display:"flex",gap:10,alignItems:"flex-start"}}>
+                    <div style={{width:36,height:36,borderRadius:10,background:"#001828",border:"1px solid #003a5a",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                      <KonoRobot size={30} mood="thinking"/>
+                    </div>
+                    <div style={{background:"#001828",border:"1px solid #003a5a",borderRadius:"4px 14px 14px 14px",padding:"12px 16px",display:"flex",gap:6}}>
+                      {[0,1,2].map(i=><div key={i} style={{width:8,height:8,borderRadius:"50%",background:"#44ddff",animation:`pulse 1.2s ease ${i*0.2}s infinite`}}/>)}
+                    </div>
+                  </div>
+                ) : consultaResult && (
+                  <div style={{display:"flex",gap:10,alignItems:"flex-start",marginBottom:16}}>
+                    <div style={{width:36,height:36,borderRadius:10,background:"#001828",border:"1px solid #003a5a",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                      <KonoRobot size={30} mood="happy"/>
+                    </div>
+                    <div style={{background:"#001828",border:"1px solid #003a5a",borderRadius:"4px 14px 14px 14px",padding:"12px 15px",flex:1}}>
+                      <div style={{fontSize:13,lineHeight:1.8,fontFamily:"'IBM Plex Sans',sans-serif",color:"#ccd8e0"}}
+                        dangerouslySetInnerHTML={{__html: consultaResult
+                          .replace(/\*\*(.*?)\*\*/g,"<strong style='color:#44ddff'>$1</strong>")
+                          .replace(/\n\n/g,"</p><p style='margin-top:10px'>")
+                          .replace(/\n/g,"<br/>")
+                          .replace(/^/,"<p>").replace(/$/,"</p>")
+                        }}/>
+                    </div>
+                  </div>
+                )}
+
+                {/* Historial de eventos similares */}
+                {!consultaLoading && (() => {
+                  const hist = (HISTORIAL_FALLAS[consultaData.maquina?.id]||{})[consultaData.componente] || [];
+                  return (
+                    <div style={{marginTop:12}}>
+                      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+                        <div style={{fontSize:10,color:"#2a6a8a",letterSpacing:2,fontFamily:"'IBM Plex Mono',monospace"}}>
+                          📋 EVENTOS HISTÓRICOS
+                        </div>
+                        <div style={{fontSize:10,background:hist.length>0?"rgba(68,221,255,0.1)":"rgba(248,113,113,0.1)",border:`1px solid ${hist.length>0?"rgba(68,221,255,0.25)":"rgba(248,113,113,0.25)"}`,borderRadius:20,padding:"2px 8px",color:hist.length>0?"#44ddff":"#f87171"}}>
+                          {hist.length} {hist.length===1?"evento":"eventos"}
+                        </div>
+                        <div style={{fontSize:9,color:"#1a3a4a"}}>
+                          {consultaData.componente?.toUpperCase()} · {consultaData.maquina?.nombre}
+                        </div>
+                      </div>
+                      {hist.length === 0 ? (
+                        <div style={{background:"#080c18",border:"1px solid #2a1a1a",borderRadius:10,padding:"20px",textAlign:"center"}}>
+                          <div style={{fontSize:22,marginBottom:8}}>📭</div>
+                          <div style={{fontSize:12,color:"#4a2a2a",fontFamily:"'IBM Plex Sans',sans-serif"}}>Sin registros históricos para este componente.</div>
+                          <div style={{fontSize:11,color:"#3a1a1a",marginTop:4}}>Considera registrar esta falla para enriquecer la base de datos.</div>
+                        </div>
+                      ) : (
+                        <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                          {hist.map((f,i)=>(
+                            <div key={i} style={{background:"#080c18",border:"1px solid #1a2a3a",borderRadius:10,padding:"12px 14px",borderLeft:"3px solid #44ddff",animation:"fadeUp 0.3s ease"}}>
+                              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6}}>
+                                <span style={{fontSize:11,color:"#44ddff",fontFamily:"'IBM Plex Mono',monospace",fontWeight:600}}>{f.fecha}</span>
+                                <span style={{fontSize:10,background:"rgba(0,255,136,0.1)",border:"1px solid rgba(0,255,136,0.2)",borderRadius:10,padding:"2px 8px",color:"#00ff88"}}>{f.resultado}</span>
+                              </div>
+                              <div style={{fontSize:13,color:"#c0d0e0",fontFamily:"'IBM Plex Sans',sans-serif",marginBottom:6,lineHeight:1.5}}>{f.descripcion}</div>
+                              <div style={{background:"rgba(68,221,255,0.05)",border:"1px solid rgba(68,221,255,0.1)",borderRadius:6,padding:"6px 10px",marginBottom:4}}>
+                                <div style={{fontSize:10,color:"#2a6a4a",marginBottom:2}}>ACCIÓN TOMADA</div>
+                                <div style={{fontSize:11,color:"#44ddff"}}>{f.accion}</div>
+                              </div>
+                              <div style={{display:"flex",gap:12,fontSize:10,color:"#2a4a5a"}}>
+                                <span>⏱ {f.duracion}</span>
+                                <span>👷 {f.tecnico}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Botón nueva consulta */}
+                {!consultaLoading && (
+                  <div style={{display:"flex",gap:8,marginTop:18,flexWrap:"wrap"}}>
+                    <button onClick={()=>setConsultaStep("componente")}
+                      style={{flex:1,minWidth:120,background:"#0a0d18",border:"1px solid #1a3a4a",borderRadius:10,padding:"11px",color:"#4a8aaa",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",cursor:"pointer",transition:"all 0.2s"}}
+                      onMouseOver={e=>{e.currentTarget.style.borderColor="#44ddff";e.currentTarget.style.color="#44ddff"}}
+                      onMouseOut={e=>{e.currentTarget.style.borderColor="#1a3a4a";e.currentTarget.style.color="#4a8aaa"}}>
+                      ← Cambiar componente
+                    </button>
+                    <button onClick={()=>{
+                      setConsultaStep("planta");
+                      setConsultaData({planta:null,maquina:null,componente:null,problema:""});
+                      setConsultaResult(null);
+                    }} style={{flex:1,minWidth:120,background:"#0d1020",border:"1px solid #1a3a4a",borderRadius:10,padding:"11px",color:"#44ddff",fontSize:12,fontFamily:"'IBM Plex Mono',monospace",cursor:"pointer",transition:"all 0.2s"}}
+                    onMouseOver={e=>e.currentTarget.style.background="#001828"}
+                    onMouseOut={e=>e.currentTarget.style.background="#0d1020"}>
+                      🔍 Nueva consulta
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── RESGUARDO: interfaz de voz ── */}
+      {screen==="chat"&&mode==="resguardo"&&(
+        <VoiceConversationScreen
+          user={user}
+          messages={messages}
+          loading={loading}
+          robotMood={robotMood}
+          speaking={speaking}
+          listening={listening}
+          micError={micError}
+          setMicError={setMicError}
+          supported={supported}
+          knowledge={knowledge}
+          onBack={goToMenu}
+          speak={speak}
+          stopSpeaking={stopSpeaking}
+          startListening={startListening}
+          onSendVoice={(text) => {
+            const msgs = messagesRef.current;
+            const newMsgs = [...msgs, { role:"user", content:text, time:new Date().toLocaleTimeString("es-CL",{hour:"2-digit",minute:"2-digit"}), voice:true }];
+            setMessages(newMsgs);
+            if (text.length > 40) {
+              setKnowledge(prev => [...prev, { id:Date.now(), experto:user.name, cargo:user.role, fragmento:text, fecha:new Date().toLocaleDateString("es-CL"), sesion:msgs.filter(m=>m.role==="user").length+1, estado:"pendiente" }]);
+            }
+            setLoading(true); setRobotMood("thinking");
+            fetch("https://api.anthropic.com/v1/messages", {
+              method:"POST", headers:{"Content-Type":"application/json"},
+              body: JSON.stringify({ model:"claude-sonnet-4-20250514", max_tokens:800, system:PROMPT_RESGUARDO, messages:newMsgs.map(m=>({role:m.role,content:m.content})) })
+            })
+            .then(r=>r.json())
+            .then(data => {
+              const reply = data.content?.[0]?.text || "Error.";
+              setMessages(prev=>[...prev,{role:"assistant",content:reply,time:new Date().toLocaleTimeString("es-CL",{hour:"2-digit",minute:"2-digit"})}]);
+              setRobotMood("happy");
+              speak(reply);
+            })
+            .catch(()=>{
+              setMessages(prev=>[...prev,{role:"assistant",content:"⚠️ Error de conexión.",time:new Date().toLocaleTimeString("es-CL",{hour:"2-digit",minute:"2-digit"})}]);
+            })
+            .finally(()=>setLoading(false));
+          }}
+          onSendText={(text) => sendMessage(text, false)}
+        />
+      )}
+
+      {/* ── CHAT (solo registro) ── */}
+      {screen==="chat"&&mode&&mode!=="consulta"&&mode!=="resguardo"&&(
+        <div style={{position:"relative",zIndex:1,display:"flex",flexDirection:"column",height:"100vh",overflow:"hidden",animation:"fadeIn 0.3s ease"}}>
+
+          {/* Header */}
+          <div style={{background:"#0a0d18",borderBottom:`1px solid ${modeConfig[mode].border}44`,padding:"10px 14px",display:"flex",alignItems:"center",gap:10,flexShrink:0}}>
+            <button onClick={goToMenu}
+              style={{background:"#0d1020",border:`1px solid ${modeConfig[mode].border}`,borderRadius:8,padding:"7px 12px",color:modeConfig[mode].color,fontSize:12,fontFamily:"'IBM Plex Mono',monospace",cursor:"pointer",flexShrink:0}}>
+              ← MENÚ
+            </button>
+            <div style={{display:"flex",alignItems:"center",gap:8,flex:1,minWidth:0}}>
+              <KonoRobot size={32} animated mood={robotMood} speaking={speaking}/>
+              <div style={{minWidth:0}}>
+                <div style={{fontSize:12,fontWeight:600,color:modeConfig[mode].color,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{modeConfig[mode].icon} {modeConfig[mode].label}</div>
+                <div style={{fontSize:9,color:"#2a4a5a"}}>KONO · {user?.name}</div>
+              </div>
+            </div>
+            {/* Controles de voz en resguardo */}
+            {isResguardo && supported && (
+              <div style={{display:"flex",gap:6,alignItems:"center",flexShrink:0}}>
+                {speaking && (
+                  <button onClick={stopSpeaking}
+                    style={{background:"rgba(192,132,252,0.15)",border:"1px solid rgba(192,132,252,0.4)",borderRadius:20,padding:"4px 10px",color:"#c084fc",fontSize:10,cursor:"pointer",fontFamily:"'IBM Plex Mono',monospace"}}>
+                    ⏹ silenciar
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Banner de estado voz */}
+          {isResguardo && (
+            <div style={{
+              background: micError ? "rgba(248,113,113,0.1)" : speaking ? "rgba(192,132,252,0.08)" : listening ? "rgba(248,113,113,0.08)" : "rgba(20,14,34,0.6)",
+              borderBottom:"1px solid rgba(192,132,252,0.12)",
+              padding:"7px 16px", display:"flex", alignItems:"center",
+              gap:10, flexShrink:0, transition:"background 0.4s"
+            }}>
+              <div style={{
+                width:10, height:10, borderRadius:"50%", flexShrink:0,
+                background: micError?"#f87171": speaking?"#c084fc" : listening?"#f87171" : supported?"#2a4a2a":"#3a2a2a",
+                boxShadow: micError?"0 0 6px #f87171": speaking?"0 0 8px #c084fc" : listening?"0 0 8px #f87171":"none",
+                animation: (speaking||listening)?"pulse 0.7s ease infinite":"none"
+              }}/>
+              <span style={{fontSize:11,fontFamily:"'IBM Plex Sans',sans-serif",lineHeight:1.4,
+                color: micError?"#f87171": speaking?"#a070d0":listening?"#c07070":supported?"#4a5a4a":"#6a4a4a"}}>
+                {micError
+                  ? "⚠️ " + micError
+                  : speaking   ? "🤖 KONO está hablando..."
+                  : listening  ? "🎤 Escuchando... habla ahora"
+                  : supported  ? "Toca 🎤 para hablar"
+                  : "⚠️ Reconocimiento de voz no disponible en este navegador"}
+              </span>
+              {micError && (
+                <button onClick={()=>setMicError(null)}
+                  style={{marginLeft:"auto",background:"none",border:"none",color:"#f87171",cursor:"pointer",fontSize:14,flexShrink:0}}>✕</button>
+              )}
+            </div>
+          )}
+
+          {/* Mensajes */}
+          <div style={{flex:1,overflowY:"auto",overflowX:"hidden",padding:"14px",display:"flex",flexDirection:"column",gap:14,WebkitOverflowScrolling:"touch"}}>
+            {messages.map((msg,i) => <MessageBubble key={i} msg={msg} mode={mode}/>)}
+            {loading&&(
+              <div style={{display:"flex",gap:10,alignItems:"flex-start",animation:"fadeUp 0.3s ease"}}>
+                <div style={{width:36,height:36,borderRadius:10,background:modeConfig[mode].bg,border:`1px solid ${modeConfig[mode].border}`,display:"flex",alignItems:"center",justifyContent:"center"}}>
+                  <KonoRobot size={30} mood="thinking"/>
+                </div>
+                <div style={{background:modeConfig[mode].bg,border:`1px solid ${modeConfig[mode].border}`,borderRadius:"4px 14px 14px 14px",padding:"12px 16px",display:"flex",gap:6,alignItems:"center"}}>
+                  {[0,1,2].map(i=><div key={i} style={{width:8,height:8,borderRadius:"50%",background:modeConfig[mode].color,animation:`pulse 1.2s ease ${i*0.2}s infinite`}}/>)}
+                </div>
+              </div>
+            )}
+            <div ref={bottomRef}/>
+          </div>
+
+          {/* Aviso resguardo */}
+          {isResguardo&&(
+            <div style={{margin:"0 14px 6px",background:"rgba(192,132,252,0.05)",border:"1px solid rgba(192,132,252,0.15)",borderRadius:8,padding:"6px 12px",fontSize:10,color:"#5a4a7a",fontFamily:"'IBM Plex Sans',sans-serif",textAlign:"center",flexShrink:0}}>
+              🧠 Construyendo bitácora técnica · {knowledge.filter(k=>k.estado==="pendiente").length} fragmentos pendientes de validación
+            </div>
+          )}
+
+          {/* Barra de input */}
+          <div style={{padding:"8px 14px 14px",background:"#070a12",borderTop:`1px solid ${modeConfig[mode].border}22`,display:"flex",gap:8,flexShrink:0,alignItems:"flex-end"}}>
+            <input ref={inputRef} value={input}
+              onChange={e=>setInput(e.target.value)}
+              onKeyDown={e=>e.key==="Enter"&&!e.shiftKey&&sendMessage()}
+              placeholder={isResguardo?"Escribe o toca 🎤 para hablar...":mode==="registro"?"Describe la falla...":"¿Qué quieres consultar?"}
+              style={{flex:1,background:"#0d1020",border:`1px solid ${modeConfig[mode].border}`,borderRadius:10,padding:"11px 15px",color:"#e0eef5",fontSize:13,fontFamily:"'IBM Plex Sans',sans-serif",outline:"none",transition:"border-color 0.2s"}}
+              onFocus={e=>e.target.style.borderColor=modeConfig[mode].color}
+              onBlur={e=>e.target.style.borderColor=modeConfig[mode].border}
+            />
+
+            {/* Botón micrófono — onClick directo, sin wrappers */}
+            {isResguardo && (
+              <button
+                onClick={() => {
+                  startListening((text) => {
+                    setInput(text);
+                    // pequeño delay para que setInput se vea antes de enviar
+                    setTimeout(() => {
+                      const msgs = messagesRef.current;
+                      const newMsgs = [...msgs, { role:"user", content:text, time:new Date().toLocaleTimeString("es-CL",{hour:"2-digit",minute:"2-digit"}), voice:true }];
+                      setMessages(newMsgs);
+                      setInput("");
+                      setLoading(true); setRobotMood("thinking");
+                      if (text.length > 40 && user) {
+                        setKnowledge(prev => [...prev, { id:Date.now(), experto:user.name, cargo:user.role, fragmento:text, fecha:new Date().toLocaleDateString("es-CL"), sesion:msgs.filter(m=>m.role==="user").length+1, estado:"pendiente" }]);
+                      }
+                      const sys = PROMPT_RESGUARDO;
+                      fetch("https://api.anthropic.com/v1/messages", {
+                        method:"POST", headers:{"Content-Type":"application/json"},
+                        body: JSON.stringify({ model:"claude-sonnet-4-20250514", max_tokens:800, system:sys, messages:newMsgs.map(m=>({role:m.role,content:m.content})) })
+                      })
+                      .then(r=>r.json())
+                      .then(data => {
+                        const reply = data.content?.[0]?.text || "Error.";
+                        setMessages(prev=>[...prev,{role:"assistant",content:reply,time:new Date().toLocaleTimeString("es-CL",{hour:"2-digit",minute:"2-digit"})}]);
+                        setRobotMood("happy");
+                        speak(reply);
+                      })
+                      .catch(()=>{
+                        setMessages(prev=>[...prev,{role:"assistant",content:"⚠️ Error de conexión.",time:new Date().toLocaleTimeString("es-CL",{hour:"2-digit",minute:"2-digit"})}]);
+                      })
+                      .finally(()=>{ setLoading(false); });
+                    }, 50);
+                  });
+                }}
+                style={{
+                  background: listening
+                    ? "linear-gradient(135deg,#f87171,#b91c1c)"
+                    : "linear-gradient(135deg,#7c3aed,#5b21b6)",
+                  border:"none", borderRadius:12, padding:"0",
+                  width:48, height:48,
+                  fontSize:22, cursor:"pointer", flexShrink:0,
+                  display:"flex", alignItems:"center", justifyContent:"center",
+                  boxShadow: listening ? "0 0 0 4px rgba(248,113,113,0.4)" : "0 0 0 2px rgba(124,58,237,0.3)",
+                  transition:"all 0.2s",
+                  animation: listening ? "listenPulse 1s ease infinite" : "none"
+                }}>
+                {listening ? "⏺" : "🎤"}
+              </button>
+            )}
+
+            {/* Botón enviar texto */}
+            <button onClick={()=>sendMessage()} disabled={loading||!input.trim()}
+              style={{background:loading||!input.trim()?"#1a1a30":`linear-gradient(135deg,${modeConfig[mode].color},${modeConfig[mode].color}99)`,border:"none",borderRadius:10,padding:"11px 16px",color:loading||!input.trim()?"#2a2a50":"#001020",fontWeight:700,fontSize:13,cursor:loading||!input.trim()?"not-allowed":"pointer",fontFamily:"'IBM Plex Mono',monospace",transition:"all 0.2s"}}>
+              {loading?"...":"→"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── PANEL SUPERVISOR ── */}
+      {screen==="supervisor"&&(
+        <SupervisorPanel
+          knowledge={knowledge} logs={logs} sessions={sessions}
+          onBack={()=>setScreen("menu")}
+          onApprove={approveFragment} onReject={rejectFragment}
+        />
+      )}
+    </div>
+  );
+}
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<KnowPlant />);
+  </script>
+</body>
+</html>
